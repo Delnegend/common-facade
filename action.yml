@@ -7,21 +7,30 @@ runs:
     - name: Validate README and LICENSE against README.yml
       shell: bash
       env:
-        ACTION_REF: ${{ github.action_ref }}
+        ACTION_PATH: ${{ github.action_path }}
       run: |
         set -euo pipefail
         if ! command -v common-facade >/dev/null 2>&1; then
           bin_dir="${RUNNER_TEMP:-/tmp}/common-facade-bin"
           mkdir -p "$bin_dir"
-          if command -v go >/dev/null 2>&1; then
-            GOBIN="$bin_dir" go install github.com/Delnegend/common-facade@"$ACTION_REF"
-            export PATH="$bin_dir:$PATH"
-          else
-            url=$(curl -fsSL https://api.github.com/repos/Delnegend/common-facade/releases/latest 2>/dev/null | grep -o 'https://[^"]*common-facade-[^"]*linux-amd64\.tar\.xz' | head -n1 || true)
-            if [ -n "$url" ]; then
-              curl -fsSL "$url" | tar -xJ -C "$bin_dir" --strip-components=1 2>/dev/null || true
-              export PATH="$bin_dir:$PATH"
+          if [ "$(uname -s)" = "Linux" ] && [ "$(uname -m)" = "x86_64" ]; then
+            latest_url="$(curl -fsSLI --retry 3 --retry-delay 2 -o /dev/null -w '%{url_effective}' https://github.com/Delnegend/common-facade/releases/latest || true)"
+            tag="${latest_url##*/}"
+            version="${tag#v}"
+            if [[ "$tag" == v* ]] && [ -n "$version" ]; then
+              url="https://github.com/Delnegend/common-facade/releases/download/${tag}/common-facade-${version}-linux-amd64.tar.xz"
+              archive="$bin_dir/common-facade.tar.xz"
+              if curl -fsSL --retry 3 --retry-delay 2 -o "$archive" "$url" && tar -xJ -f "$archive" -C "$bin_dir" --strip-components=1; then
+                rm -f "$archive"
+                export PATH="$bin_dir:$PATH"
+              else
+                rm -f "$archive"
+              fi
             fi
+          fi
+          if ! command -v common-facade >/dev/null 2>&1 && command -v go >/dev/null 2>&1; then
+            (cd "$ACTION_PATH" && go build -o "$bin_dir/common-facade" .)
+            export PATH="$bin_dir:$PATH"
           fi
         fi
 
