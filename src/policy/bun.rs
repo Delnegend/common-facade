@@ -129,10 +129,7 @@ pub fn sync_bun(root: &Path, tracked: &TrackedFiles) -> Result<Vec<String>, Stri
                 doc.insert("install", Item::Table(Table::new()));
             }
             if let Some(Item::Table(install)) = doc.get_mut("install") {
-                install.insert(
-                    "minimumReleaseAge",
-                    toml_edit::value(1_209_600),
-                );
+                install.insert("minimumReleaseAge", toml_edit::value(1_209_600));
             }
             let updated = doc.to_string();
             if updated != original {
