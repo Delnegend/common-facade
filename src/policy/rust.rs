@@ -204,6 +204,29 @@ fn check_clippy_toml(root: &Path, tracked: &TrackedFiles, reporter: &mut Reporte
     }
 }
 
+fn cargo_age_is_valid(value: &str) -> bool {
+    let mut parts = value.split_whitespace();
+    let (Some(amount), Some(unit), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    if amount.is_empty() || !amount.bytes().all(|byte| byte.is_ascii_digit()) {
+        return false;
+    }
+    let seconds = match unit {
+        "second" | "seconds" => 1u64,
+        "minute" | "minutes" => 60,
+        "hour" | "hours" => 3_600,
+        "day" | "days" => 86_400,
+        "week" | "weeks" => 604_800,
+        "month" | "months" => 2_592_000,
+        _ => return false,
+    };
+    let amount = amount.bytes().fold(0u64, |n, byte| {
+        n.saturating_mul(10).saturating_add(u64::from(byte.saturating_sub(b'0')))
+    });
+    amount.saturating_mul(seconds) >= 604_800
+}
+
 fn check_cargo_config_toml(root: &Path, tracked: &TrackedFiles, reporter: &mut Reporter) {
     let path = root.join(".cargo/config.toml");
     if (tracked.is_git_repo && !tracked.files.contains(&path)) || !path.is_file() {
@@ -226,14 +249,20 @@ fn check_cargo_config_toml(root: &Path, tracked: &TrackedFiles, reporter: &mut R
         }
     };
 
-    check_nested_str(
-        &doc,
-        &path,
-        "registry",
-        "global-min-publish-age",
-        "14 days",
-        reporter,
-    );
+    let age = doc
+        .get("registry")
+        .and_then(|t| t.get("global-min-publish-age"));
+    if !age.and_then(Item::as_str).is_some_and(cargo_age_is_valid) {
+        let actual = age.map_or_else(
+            || "<missing>".to_string(),
+            |v| v.to_string().trim().to_string(),
+        );
+        reporter.error(
+            "config-policy",
+            Some(&path),
+            &format!("registry.global-min-publish-age: actual {actual}; expected duration >= \"7 days\""),
+        );
+    }
     check_nested_str(
         &doc,
         &path,
@@ -317,11 +346,11 @@ fn sync_cargo_config_toml(root: &Path) -> Result<bool, String> {
     let mut doc: DocumentMut = original
         .parse()
         .map_err(|err| format!("failed to parse '{}': {err}", path.display()))?;
-    if doc
+    if !doc
         .get("registry")
         .and_then(|t| t.get("global-min-publish-age"))
         .and_then(Item::as_str)
-        != Some("14 days")
+        .is_some_and(cargo_age_is_valid)
         && let Some(reg) = ensure_table(doc.as_table_mut(), "registry")
     {
         reg.insert("global-min-publish-age", toml_edit::value("14 days"));

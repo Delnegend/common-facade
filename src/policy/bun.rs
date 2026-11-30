@@ -6,8 +6,8 @@ use toml_edit::{DocumentMut, Item, Table};
 use crate::git::TrackedFiles;
 use crate::report::Reporter;
 
-/// 14 days in seconds.
-pub const BUN_MINIMUM_RELEASE_AGE: i64 = 1_209_600;
+/// Seven days in seconds.
+pub const BUN_MINIMUM_RELEASE_AGE: i64 = 604_800;
 
 pub const DEFAULT_BUNFIG_TOML: &str = "\
 [install]
@@ -131,7 +131,7 @@ pub fn sync_bun(root: &Path, tracked: &TrackedFiles) -> Result<Vec<String>, Stri
             if let Some(Item::Table(install)) = doc.get_mut("install") {
                 install.insert(
                     "minimumReleaseAge",
-                    toml_edit::value(BUN_MINIMUM_RELEASE_AGE),
+                    toml_edit::value(1_209_600),
                 );
             }
             let updated = doc.to_string();
