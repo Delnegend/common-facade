@@ -10,6 +10,7 @@ fn stencil_bin() -> &'static str {
 fn run_stencil(root: &Path, args: &[&str]) -> Output {
     Command::new(stencil_bin())
         .current_dir(root)
+        .env_remove("GITHUB_ACTIONS")
         .args(args)
         .output()
         .expect("failed to execute stencil")
