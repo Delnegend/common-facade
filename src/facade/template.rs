@@ -310,10 +310,17 @@ pub fn build_readme(cfg: &Config) -> String {
 fn build_badges(cfg: &Config) -> Vec<String> {
     let mut badges = Vec::new();
     if cfg.badges.ci.enabled {
-        badges.push(format!(
-            "[![CI](https://github.com/{}/actions/workflows/{}/badge.svg?branch={})](https://github.com/{}/actions/workflows/{})",
-            cfg.repo, cfg.badges.ci.workflow, cfg.badges.ci.branch, cfg.repo, cfg.badges.ci.workflow
-        ));
+        if cfg.badges.ci.workflow == "ci.yml" {
+            badges.push(format!(
+                "[![CI](https://badgers.space/github/checks/{}/{}?corner_radius=0&label=build)](https://github.com/{}/actions)",
+                cfg.repo, cfg.badges.ci.branch, cfg.repo
+            ));
+        } else {
+            badges.push(format!(
+                "[![CI](https://github.com/{}/actions/workflows/{}/badge.svg?branch={})](https://github.com/{}/actions/workflows/{})",
+                cfg.repo, cfg.badges.ci.workflow, cfg.badges.ci.branch, cfg.repo, cfg.badges.ci.workflow
+            ));
+        }
     }
     if cfg.badges.release {
         badges.push(format!(
@@ -450,7 +457,14 @@ pub fn build_license_mit(cfg: &Config, year: i32) -> String {
 
 #[must_use]
 pub fn build_license_apache(cfg: &Config, year: i32) -> String {
-    let copyright = format_holder(cfg.license.holder.as_ref(), year).replace('\n', "\n   ");
+    let copyright = match cfg.license.holder.as_ref() {
+        None => format!("Copyright {year} Delnegend"),
+        Some(LicenseHolder::Single(name)) if !name.starts_with("Copyright") => {
+            format!("Copyright {year} {name}")
+        }
+        holder => format_holder(holder, year),
+    }
+    .replace('\n', "\n   ");
     APACHE2_TEMPLATE.replacen("{{COPYRIGHT}}", &copyright, 1)
 }
 
