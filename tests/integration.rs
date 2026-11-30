@@ -311,34 +311,91 @@ fn bun_sync_and_check_policy() {
 #[test]
 fn quarantine_age_boundaries_and_sync_preservation() {
     let tmp = setup_git_repo();
-    write_file(tmp.path(), "Cargo.toml", "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n");
+    write_file(
+        tmp.path(),
+        "Cargo.toml",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    );
     write_file(tmp.path(), "src/lib.rs", "pub fn ok() {}\n");
     write_file(tmp.path(), "bun.lock", "{}");
     git(tmp.path(), &["add", "-A"]);
     assert!(run_stencil(tmp.path(), &["sync"]).status.success());
     git(tmp.path(), &["add", "-A"]);
 
-    for age in ["7 days", "14 days", "1 week", "2 weeks", "168 hours", "1 month", "604800 seconds"] {
-        let cargo = format!("[registry]\nglobal-min-publish-age = \"{age}\"\n[resolver]\nincompatible-publish-age = \"deny\"\n");
+    for age in [
+        "7 days",
+        "14 days",
+        "1 week",
+        "2 weeks",
+        "168 hours",
+        "1 month",
+        "604800 seconds",
+    ] {
+        let cargo = format!(
+            "[registry]\nglobal-min-publish-age = \"{age}\"\n[resolver]\nincompatible-publish-age = \"deny\"\n"
+        );
         write_file(tmp.path(), ".cargo/config.toml", &cargo);
-        write_file(tmp.path(), "bunfig.toml", "[install]\nminimumReleaseAge = 604800\n");
-        assert!(run_stencil(tmp.path(), &["check", "--skip", "facade,docs-references"]).status.success(), "age {age}");
+        write_file(
+            tmp.path(),
+            "bunfig.toml",
+            "[install]\nminimumReleaseAge = 604800\n",
+        );
+        assert!(
+            run_stencil(tmp.path(), &["check", "--skip", "facade,docs-references"])
+                .status
+                .success(),
+            "age {age}"
+        );
         assert!(run_stencil(tmp.path(), &["sync"]).status.success());
-        assert_eq!(std::fs::read_to_string(tmp.path().join(".cargo/config.toml")).unwrap(), cargo);
-        assert_eq!(std::fs::read_to_string(tmp.path().join("bunfig.toml")).unwrap(), "[install]\nminimumReleaseAge = 604800\n");
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join(".cargo/config.toml")).unwrap(),
+            cargo
+        );
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join("bunfig.toml")).unwrap(),
+            "[install]\nminimumReleaseAge = 604800\n"
+        );
     }
 
     for age in ["6 days", "7d", "168hours", "-7 days", "7 days extra"] {
-        write_file(tmp.path(), ".cargo/config.toml", &format!("[registry]\nglobal-min-publish-age = \"{age}\"\n[resolver]\nincompatible-publish-age = \"deny\"\n"));
-        assert!(!run_stencil(tmp.path(), &["check", "--skip", "facade,docs-references"]).status.success(), "age {age}");
+        write_file(
+            tmp.path(),
+            ".cargo/config.toml",
+            &format!(
+                "[registry]\nglobal-min-publish-age = \"{age}\"\n[resolver]\nincompatible-publish-age = \"deny\"\n"
+            ),
+        );
+        assert!(
+            !run_stencil(tmp.path(), &["check", "--skip", "facade,docs-references"])
+                .status
+                .success(),
+            "age {age}"
+        );
         assert!(run_stencil(tmp.path(), &["sync"]).status.success());
-        assert!(std::fs::read_to_string(tmp.path().join(".cargo/config.toml")).unwrap().contains("14 days"));
+        assert!(
+            std::fs::read_to_string(tmp.path().join(".cargo/config.toml"))
+                .unwrap()
+                .contains("14 days")
+        );
     }
     for age in ["604799", "true", "\"604800\""] {
-        write_file(tmp.path(), "bunfig.toml", &format!("[install]\nminimumReleaseAge = {age}\n"));
-        assert!(!run_stencil(tmp.path(), &["check", "--skip", "facade,docs-references"]).status.success(), "age {age}");
+        write_file(
+            tmp.path(),
+            "bunfig.toml",
+            &format!("[install]\nminimumReleaseAge = {age}\n"),
+        );
+        assert!(
+            !run_stencil(tmp.path(), &["check", "--skip", "facade,docs-references"])
+                .status
+                .success(),
+            "age {age}"
+        );
         assert!(run_stencil(tmp.path(), &["sync"]).status.success());
-        assert!(std::fs::read_to_string(tmp.path().join("bunfig.toml")).unwrap().contains("1209600"));
+        assert!(
+            std::fs::read_to_string(tmp.path().join("bunfig.toml"))
+                .unwrap()
+                .contains("1209600")
+        );
     }
 }
 

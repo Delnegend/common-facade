@@ -222,7 +222,8 @@ fn cargo_age_is_valid(value: &str) -> bool {
         _ => return false,
     };
     let amount = amount.bytes().fold(0u64, |n, byte| {
-        n.saturating_mul(10).saturating_add(u64::from(byte.saturating_sub(b'0')))
+        n.saturating_mul(10)
+            .saturating_add(u64::from(byte.saturating_sub(b'0')))
     });
     amount.saturating_mul(seconds) >= 604_800
 }
@@ -260,7 +261,9 @@ fn check_cargo_config_toml(root: &Path, tracked: &TrackedFiles, reporter: &mut R
         reporter.error(
             "config-policy",
             Some(&path),
-            &format!("registry.global-min-publish-age: actual {actual}; expected duration >= \"7 days\""),
+            &format!(
+                "registry.global-min-publish-age: actual {actual}; expected duration >= \"7 days\""
+            ),
         );
     }
     check_nested_str(
