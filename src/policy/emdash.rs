@@ -5,8 +5,22 @@ const EM_DASH: char = '\u{2014}';
 
 pub fn check_emdash(tracked: &TrackedFiles, reporter: &mut Reporter) {
     for path in &tracked.files {
-        let Ok(bytes) = std::fs::read(path) else {
+        let metadata = match std::fs::metadata(path) {
+            Ok(metadata) => metadata,
+            Err(err) => {
+                reporter.error("emdash", Some(path), &format!("cannot inspect file: {err}"));
+                continue;
+            }
+        };
+        if !metadata.is_file() {
             continue;
+        }
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                reporter.error("emdash", Some(path), &format!("cannot read file: {err}"));
+                continue;
+            }
         };
         let prefix_len = bytes.len().min(8000);
         if bytes

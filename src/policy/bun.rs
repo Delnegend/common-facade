@@ -102,6 +102,24 @@ pub fn sync_bun(root: &Path, tracked: &TrackedFiles) -> Result<Vec<String>, Stri
             continue;
         };
         let path = dir.join("bunfig.toml");
+        for component in path.ancestors() {
+            match std::fs::symlink_metadata(component) {
+                Ok(metadata) if metadata.file_type().is_symlink() => {
+                    return Err(format!(
+                        "refusing to write through symlink '{}'",
+                        component.display()
+                    ));
+                }
+                Ok(_) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => {
+                    return Err(format!(
+                        "failed to inspect '{}': {err}",
+                        component.display()
+                    ));
+                }
+            }
+        }
         if !path.is_file() {
             std::fs::write(&path, DEFAULT_BUNFIG_TOML)
                 .map_err(|err| format!("failed to write '{}': {err}", path.display()))?;
@@ -125,11 +143,21 @@ pub fn sync_bun(root: &Path, tracked: &TrackedFiles) -> Result<Vec<String>, Stri
             .and_then(Item::as_integer)
             .is_some_and(|val| val >= BUN_MINIMUM_RELEASE_AGE);
         if !age_ok {
-            if !doc.get("install").is_some_and(Item::is_table) {
+            if doc.get("install").is_none() {
                 doc.insert("install", Item::Table(Table::new()));
             }
-            if let Some(Item::Table(install)) = doc.get_mut("install") {
-                install.insert("minimumReleaseAge", toml_edit::value(1_209_600));
+            let install = doc
+                .get_mut("install")
+                .ok_or_else(|| format!("failed to create install table in '{}'", path.display()))?;
+            if let Some(table) = install.as_table_mut() {
+                table.insert("minimumReleaseAge", toml_edit::value(1_209_600));
+            } else if let Some(table) = install.as_inline_table_mut() {
+                table.insert("minimumReleaseAge", toml_edit::Value::from(1_209_600));
+            } else {
+                return Err(format!(
+                    "'{}' has a non-table install value",
+                    path.display()
+                ));
             }
             let updated = doc.to_string();
             if updated != original {

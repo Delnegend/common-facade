@@ -38,7 +38,7 @@ pub fn check_docs_references(root: &Path, reporter: &mut Reporter) {
             .unwrap_or(&file)
             .to_string_lossy()
             .replace('\\', "/");
-        if !readme.contains(&rel) {
+        if !has_link_to(&readme, &rel) {
             reporter.error(
                 "docs-references",
                 Some(&readme_path),
@@ -46,6 +46,39 @@ pub fn check_docs_references(root: &Path, reporter: &mut Reporter) {
             );
         }
     }
+}
+
+fn has_link_to(readme: &str, path: &str) -> bool {
+    readme.lines().any(|line| {
+        line.match_indices("](").any(|(index, _)| {
+            if !line.get(..index).is_some_and(|label| label.contains('[')) {
+                return false;
+            }
+            let Some(destination) = line.get(index.saturating_add(2)..) else {
+                return false;
+            };
+            let destination = destination.trim_start();
+            let destination = destination.strip_prefix('<').map_or_else(
+                || {
+                    destination
+                        .split_once(')')
+                        .map(|(target, _)| target.split_whitespace().next().unwrap_or_default())
+                },
+                |angle| {
+                    angle.split_once('>').and_then(|(target, rest)| {
+                        (rest.trim_start().starts_with(')')
+                            || (rest.starts_with(char::is_whitespace) && rest.contains(')')))
+                        .then_some(target)
+                    })
+                },
+            );
+            destination.is_some_and(|target| {
+                let target = target.strip_prefix("./").unwrap_or(target);
+                let target = target.split(['#', '?']).next().unwrap_or_default();
+                target == path
+            })
+        })
+    })
 }
 
 fn collect_markdown(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {

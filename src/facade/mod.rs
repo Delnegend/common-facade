@@ -2,7 +2,9 @@ pub mod config;
 pub mod template;
 
 use std::collections::BTreeMap;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::facade::config::Config;
 use crate::report::Reporter;
@@ -68,17 +70,71 @@ pub fn sync_facade_file(facade_file: &Path) -> Result<Vec<String>, String> {
     let year = template::current_utc_year();
     let expected = files_to_generate(&cfg, year);
 
+    for name in expected.keys() {
+        let dest = out_dir.join(name);
+        if facade_file
+            .file_name()
+            .is_some_and(|input| input == name.as_str())
+        {
+            return Err(format!(
+                "generated file '{}' would overwrite the configuration",
+                dest.display()
+            ));
+        }
+        match std::fs::symlink_metadata(&dest) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err(format!("generated file '{}' is a symlink", dest.display()));
+            }
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(format!("cannot inspect '{}': {err}", dest.display())),
+        }
+    }
+
     let mut written = Vec::new();
     for (name, content) in expected {
         let dest = out_dir.join(&name);
         let unchanged = std::fs::read_to_string(&dest).is_ok_and(|existing| existing == content);
         if !unchanged {
-            std::fs::write(&dest, content)
-                .map_err(|err| format!("failed to write '{}': {err}", dest.display()))?;
+            write_generated_file(&dest, content.as_bytes())?;
             written.push(name);
         }
     }
     Ok(written)
+}
+
+fn write_generated_file(dest: &Path, content: &[u8]) -> Result<(), String> {
+    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+    let parent = dest
+        .parent()
+        .ok_or_else(|| format!("'{}' has no parent directory", dest.display()))?;
+    loop {
+        let id = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
+        let temp = parent.join(format!(".stencil-{}-{id}.tmp", std::process::id()));
+        let mut file = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+        {
+            Ok(file) => file,
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => {
+                return Err(format!(
+                    "failed to create temporary file for '{}': {err}",
+                    dest.display()
+                ));
+            }
+        };
+        let result = file.write_all(content).and_then(|()| {
+            drop(file);
+            std::fs::rename(&temp, dest)
+        });
+        if let Err(err) = result {
+            let _ = std::fs::remove_file(&temp);
+            return Err(format!("failed to write '{}': {err}", dest.display()));
+        }
+        return Ok(());
+    }
 }
 
 pub fn check_facade_dir(root: &Path, reporter: &mut Reporter) {
@@ -121,6 +177,15 @@ pub fn check_facade_file(facade_file: &Path, reporter: &mut Reporter) {
 
     for (name, content) in expected {
         let dest = out_dir.join(&name);
+        if std::fs::symlink_metadata(&dest).is_ok_and(|metadata| metadata.file_type().is_symlink())
+        {
+            reporter.error(
+                "facade",
+                Some(&dest),
+                "generated file must not be a symlink",
+            );
+            continue;
+        }
         match std::fs::read_to_string(&dest) {
             Ok(actual) if actual == content => {}
             Ok(_) => reporter.error(

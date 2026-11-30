@@ -6,6 +6,16 @@ use crate::cli::InitRustArgs;
 use crate::facade;
 
 pub fn init_rust(args: &InitRustArgs) -> Result<bool, String> {
+    if let Some(name) = args.name.as_deref() {
+        validate_name(name.trim())?;
+    }
+    if std::fs::symlink_metadata(&args.dir).is_ok_and(|metadata| metadata.file_type().is_symlink())
+    {
+        return Err(format!(
+            "refusing to scaffold into symlink '{}'",
+            args.dir.display()
+        ));
+    }
     std::fs::create_dir_all(&args.dir)
         .map_err(|err| format!("failed to create '{}': {err}", args.dir.display()))?;
     let root = args
@@ -14,12 +24,10 @@ pub fn init_rust(args: &InitRustArgs) -> Result<bool, String> {
         .map_err(|err| format!("failed to resolve '{}': {err}", args.dir.display()))?;
 
     let name = resolve_name(args.name.as_deref(), &root)?;
-    let repo = resolve_repo(args.repo.as_deref(), &name);
+    let repo = resolve_repo(args.repo.as_deref(), &name)?;
     let files = build_rust_files(&name, &repo, args.workspace);
 
-    if !args.force {
-        check_no_conflicts(&root, &files)?;
-    }
+    check_destinations(&root, &files, args.force)?;
 
     for (rel, content) in &files {
         write_relative(&root, rel, content)?;
@@ -35,25 +43,118 @@ pub fn init_rust(args: &InitRustArgs) -> Result<bool, String> {
 }
 
 fn resolve_name(explicit: Option<&str>, root: &Path) -> Result<String, String> {
-    if let Some(name) = explicit
-        && !name.trim().is_empty()
-    {
-        return Ok(name.trim().to_string());
-    }
-    root.file_name()
-        .and_then(|s| s.to_str())
-        .filter(|s| !s.is_empty())
-        .map(ToString::to_string)
-        .ok_or_else(|| "cannot infer project name from directory; pass --name".to_string())
+    let name = match explicit {
+        Some(name) => name.trim(),
+        None => root
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or_else(|| "cannot infer project name from directory; pass --name".to_string())?,
+    };
+    validate_name(name)?;
+    Ok(name.to_string())
 }
 
-fn resolve_repo(explicit: Option<&str>, name: &str) -> String {
-    if let Some(repo) = explicit
-        && !repo.trim().is_empty()
-    {
-        return repo.trim().to_string();
+fn validate_name(name: &str) -> Result<(), String> {
+    let mut chars = name.chars();
+    let valid = chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    let normalized = name.replace('-', "_");
+    let reserved = matches!(
+        normalized.as_str(),
+        "as" | "break"
+            | "const"
+            | "continue"
+            | "crate"
+            | "else"
+            | "enum"
+            | "extern"
+            | "false"
+            | "fn"
+            | "for"
+            | "if"
+            | "impl"
+            | "in"
+            | "let"
+            | "loop"
+            | "match"
+            | "mod"
+            | "move"
+            | "mut"
+            | "pub"
+            | "ref"
+            | "return"
+            | "self"
+            | "Self"
+            | "static"
+            | "struct"
+            | "super"
+            | "trait"
+            | "true"
+            | "type"
+            | "unsafe"
+            | "use"
+            | "where"
+            | "while"
+            | "async"
+            | "await"
+            | "dyn"
+            | "abstract"
+            | "become"
+            | "box"
+            | "do"
+            | "final"
+            | "macro"
+            | "override"
+            | "priv"
+            | "typeof"
+            | "unsized"
+            | "virtual"
+            | "yield"
+            | "try"
+            | "gen"
+            | "test"
+            | "build"
+            | "deps"
+            | "examples"
+            | "incremental"
+    );
+    if !valid || reserved || name == "_" {
+        return Err(format!(
+            "invalid project name '{name}': use a non-reserved Cargo name starting with a letter or underscore and containing only ASCII letters, digits, '-' or '_'"
+        ));
     }
-    format!("Delnegend/{name}")
+    Ok(())
+}
+
+fn resolve_repo(explicit: Option<&str>, name: &str) -> Result<String, String> {
+    let repo = explicit.map_or_else(
+        || format!("Delnegend/{name}"),
+        |repo| repo.trim().to_string(),
+    );
+    let valid = repo.split_once('/').is_some_and(|(owner, project)| {
+        !owner.is_empty()
+            && owner.len() <= 39
+            && !owner.starts_with('-')
+            && !owner.ends_with('-')
+            && owner
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+            && !project.is_empty()
+            && project.len() <= 100
+            && project != "."
+            && project != ".."
+            && project
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
+    });
+    if !valid {
+        return Err(format!(
+            "invalid repository '{repo}': expected a GitHub owner/repo slug"
+        ));
+    }
+    Ok(repo)
 }
 
 fn build_rust_files(name: &str, repo: &str, workspace: bool) -> Vec<(String, String)> {
@@ -79,6 +180,7 @@ fn build_rust_files(name: &str, repo: &str, workspace: bool) -> Vec<(String, Str
         files.push(("src/main.rs".to_string(), templates::MAIN_RS.to_string()));
     }
 
+    files.push(("Cargo.lock".to_string(), templates::cargo_lock(name)));
     files.extend([
         (
             "clippy.toml".to_string(),
@@ -123,18 +225,50 @@ fn build_rust_files(name: &str, repo: &str, workspace: bool) -> Vec<(String, Str
     files
 }
 
-fn check_no_conflicts(root: &Path, files: &[(String, String)]) -> Result<(), String> {
-    let existing: Vec<&str> = files
-        .iter()
-        .filter_map(|(rel, _)| root.join(rel).exists().then_some(rel.as_str()))
-        .collect();
-    if existing.is_empty() {
-        return Ok(());
+fn check_destinations(root: &Path, files: &[(String, String)], force: bool) -> Result<(), String> {
+    let mut existing = Vec::new();
+    for rel in files.iter().map(|(rel, _)| rel.as_str()).chain([
+        "README.md",
+        "LICENSE-MIT",
+        "LICENSE-APACHE",
+    ]) {
+        let mut path = root.to_path_buf();
+        let mut components = Path::new(rel).components().peekable();
+        while let Some(component) = components.next() {
+            path.push(component);
+            match std::fs::symlink_metadata(&path) {
+                Ok(metadata) => {
+                    if metadata.file_type().is_symlink() {
+                        return Err(format!(
+                            "refusing to write through symlink '{}'",
+                            path.display()
+                        ));
+                    }
+                    if components.peek().is_some() && !metadata.is_dir() {
+                        return Err(format!("'{}' is not a directory", path.display()));
+                    }
+                    if components.peek().is_none() {
+                        if !metadata.is_file() {
+                            return Err(format!("'{}' is not a regular file", path.display()));
+                        }
+                        if !force {
+                            existing.push(rel);
+                        }
+                    }
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => break,
+                Err(err) => return Err(format!("failed to inspect '{}': {err}", path.display())),
+            }
+        }
     }
-    Err(format!(
-        "refusing to overwrite existing files (pass --force to overwrite): {}",
-        existing.join(", ")
-    ))
+    if existing.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "refusing to overwrite existing files (pass --force to overwrite): {}",
+            existing.join(", ")
+        ))
+    }
 }
 
 fn write_relative(root: &Path, rel: &str, content: &str) -> Result<(), String> {

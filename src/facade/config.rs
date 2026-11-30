@@ -373,6 +373,17 @@ impl Config {
         if self.highlights.is_empty() {
             return Err("field 'highlights' must be a non-empty list of strings".to_string());
         }
+        let filename = &self.license.filename;
+        if !filename.is_empty()
+            && (filename == "."
+                || filename == ".."
+                || filename.contains(['/', '\\', ':'])
+                || ["README.md", "README.yml", "README.yaml"]
+                    .iter()
+                    .any(|reserved| filename.eq_ignore_ascii_case(reserved)))
+        {
+            return Err("field 'license.filename' must be a plain filename that does not collide with a README file".to_string());
+        }
         Ok(())
     }
 

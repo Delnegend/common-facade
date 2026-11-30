@@ -100,7 +100,19 @@ impl Reporter {
     }
 
     fn relative_posix(&self, path: &Path) -> String {
-        let display_path = path.strip_prefix(&self.root).unwrap_or(path);
+        let workspace = if self.format == ResolvedFormat::Github {
+            env::var_os("GITHUB_WORKSPACE")
+                .and_then(|workspace| std::fs::canonicalize(workspace).ok())
+                .or_else(|| {
+                    env::current_dir()
+                        .ok()
+                        .and_then(|dir| dir.canonicalize().ok())
+                })
+        } else {
+            None
+        };
+        let base = workspace.as_deref().unwrap_or(&self.root);
+        let display_path = path.strip_prefix(base).unwrap_or(path);
         display_path.to_string_lossy().replace('\\', "/")
     }
 }

@@ -191,7 +191,7 @@ const APACHE2_TEMPLATE: &str = r#"                                 Apache Licens
       same "printed page" as the copyright notice for easier
       identification within third-party archives.
 
-   Copyright {{YEAR}} {{HOLDER}}
+   {{COPYRIGHT}}
 
    Licensed under the Apache License, Version 2.0 (the "License");
    you may not use this file except in compliance with the License.
@@ -208,7 +208,7 @@ const APACHE2_TEMPLATE: &str = r#"                                 Apache Licens
 
 const MIT_TEMPLATE: &str = r#"MIT License
 
-Copyright (c) {{HOLDER}}
+{{COPYRIGHT}}
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -311,8 +311,8 @@ fn build_badges(cfg: &Config) -> Vec<String> {
     let mut badges = Vec::new();
     if cfg.badges.ci.enabled {
         badges.push(format!(
-            "[![CI](https://badgers.space/github/checks/{}/{}?corner_radius=0&label=build)](https://github.com/{}/actions)",
-            cfg.repo, cfg.badges.ci.branch, cfg.repo
+            "[![CI](https://github.com/{}/actions/workflows/{}/badge.svg?branch={})](https://github.com/{}/actions/workflows/{})",
+            cfg.repo, cfg.badges.ci.workflow, cfg.badges.ci.branch, cfg.repo, cfg.badges.ci.workflow
         ));
     }
     if cfg.badges.release {
@@ -330,10 +330,14 @@ fn build_badges(cfg: &Config) -> Vec<String> {
                     .to_string(),
             );
         } else if has_apache {
-            badges.push(
-                "[![License](https://badgers.space/badge/license/Apache-2.0/007ec6?corner_radius=0)](LICENSE-APACHE)"
-                    .to_string(),
-            );
+            let filename = if cfg.license.filename.is_empty() {
+                "LICENSE-APACHE"
+            } else {
+                cfg.license.filename.as_str()
+            };
+            badges.push(format!(
+                "[![License](https://badgers.space/badge/license/Apache-2.0/007ec6?corner_radius=0)]({filename})"
+            ));
         } else if has_mit {
             let filename = if cfg.license.filename.is_empty() {
                 "LICENSE-MIT"
@@ -440,40 +444,30 @@ fn write_license_section(out: &mut String, cfg: &Config) {
 
 #[must_use]
 pub fn build_license_mit(cfg: &Config, year: i32) -> String {
-    let holder = format_holder(cfg.license.holder.as_ref(), year);
-    MIT_TEMPLATE.replacen("{{HOLDER}}", &holder, 1)
+    let copyright = format_holder(cfg.license.holder.as_ref(), year);
+    MIT_TEMPLATE.replacen("{{COPYRIGHT}}", &copyright, 1)
 }
 
 #[must_use]
 pub fn build_license_apache(cfg: &Config, year: i32) -> String {
-    let holder = match cfg.license.holder.as_ref() {
-        Some(LicenseHolder::Single(name)) if !name.is_empty() => name.as_str(),
-        _ => "Delnegend",
-    };
-    APACHE2_TEMPLATE
-        .replacen("{{YEAR}}", &year.to_string(), 1)
-        .replacen("{{HOLDER}}", holder, 1)
+    let copyright = format_holder(cfg.license.holder.as_ref(), year).replace('\n', "\n   ");
+    APACHE2_TEMPLATE.replacen("{{COPYRIGHT}}", &copyright, 1)
 }
 
 fn format_holder(holder: Option<&LicenseHolder>, year: i32) -> String {
-    match holder {
-        None => format!("{year} Delnegend"),
-        Some(LicenseHolder::Single(name)) => {
-            if name.starts_with("Copyright") {
-                name.clone()
-            } else {
-                format!("{year} {name}")
-            }
+    let format_item = |name: &str| {
+        if name.starts_with("Copyright") {
+            name.to_string()
+        } else {
+            format!("Copyright (c) {year} {name}")
         }
+    };
+    match holder {
+        None => format_item("Delnegend"),
+        Some(LicenseHolder::Single(name)) => format_item(name),
         Some(LicenseHolder::Multiple(items)) => items
             .iter()
-            .map(|item| {
-                if item.starts_with("Copyright") {
-                    item.clone()
-                } else {
-                    format!("Copyright (c) {year} {item}")
-                }
-            })
+            .map(|item| format_item(item))
             .collect::<Vec<_>>()
             .join("\n"),
     }

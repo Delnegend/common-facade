@@ -88,6 +88,7 @@ pub fn check_rust(root: &Path, tracked: &TrackedFiles, reporter: &mut Reporter) 
     }
 
     check_clippy_toml(root, tracked, reporter);
+    check_config_conflicts(root, tracked, reporter);
     check_cargo_config_toml(root, tracked, reporter);
 
     let mut parsed_manifests: BTreeMap<PathBuf, DocumentMut> = BTreeMap::new();
@@ -119,6 +120,7 @@ pub fn sync_rust(root: &Path, tracked: &TrackedFiles) -> Result<Vec<String>, Str
     if tracked.manifests.is_empty() {
         return Ok(Vec::new());
     }
+    validate_config_paths(root, tracked)?;
 
     let mut written = Vec::new();
 
@@ -162,6 +164,10 @@ pub fn sync_rust(root: &Path, tracked: &TrackedFiles) -> Result<Vec<String>, Str
 
 fn check_clippy_toml(root: &Path, tracked: &TrackedFiles, reporter: &mut Reporter) {
     let path = root.join("clippy.toml");
+    if let Err(err) = reject_symlinks(root, &path) {
+        reporter.error("config-policy", Some(&path), &err);
+        return;
+    }
     if (tracked.is_git_repo && !tracked.files.contains(&path)) || !path.is_file() {
         reporter.error(
             "config-policy",
@@ -230,6 +236,10 @@ fn cargo_age_is_valid(value: &str) -> bool {
 
 fn check_cargo_config_toml(root: &Path, tracked: &TrackedFiles, reporter: &mut Reporter) {
     let path = root.join(".cargo/config.toml");
+    if let Err(err) = reject_symlinks(root, &path) {
+        reporter.error("config-policy", Some(&path), &err);
+        return;
+    }
     if (tracked.is_git_repo && !tracked.files.contains(&path)) || !path.is_file() {
         reporter.error(
             "config-policy",
@@ -303,6 +313,7 @@ fn check_nested_str(
 
 fn sync_clippy_toml(root: &Path) -> Result<bool, String> {
     let path = root.join("clippy.toml");
+    reject_symlinks(root, &path)?;
     if !path.is_file() {
         std::fs::write(&path, DEFAULT_CLIPPY_TOML)
             .map_err(|err| format!("failed to write '{}': {err}", path.display()))?;
@@ -334,6 +345,7 @@ fn sync_clippy_toml(root: &Path) -> Result<bool, String> {
 
 fn sync_cargo_config_toml(root: &Path) -> Result<bool, String> {
     let path = root.join(".cargo/config.toml");
+    reject_symlinks(root, &path)?;
     if !path.is_file() {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
@@ -354,8 +366,8 @@ fn sync_cargo_config_toml(root: &Path) -> Result<bool, String> {
         .and_then(|t| t.get("global-min-publish-age"))
         .and_then(Item::as_str)
         .is_some_and(cargo_age_is_valid)
-        && let Some(reg) = ensure_table(doc.as_table_mut(), "registry")
     {
+        let reg = ensure_table(doc.as_table_mut(), "registry")?;
         reg.insert("global-min-publish-age", toml_edit::value("14 days"));
     }
 
@@ -364,8 +376,8 @@ fn sync_cargo_config_toml(root: &Path) -> Result<bool, String> {
         .and_then(|t| t.get("incompatible-publish-age"))
         .and_then(Item::as_str)
         != Some("deny")
-        && let Some(res) = ensure_table(doc.as_table_mut(), "resolver")
     {
+        let res = ensure_table(doc.as_table_mut(), "resolver")?;
         res.insert("incompatible-publish-age", toml_edit::value("deny"));
     }
 
@@ -392,6 +404,7 @@ fn load_cargo_metadata(
         "1",
         "--manifest-path",
     ])
+    .current_dir(manifest_path.parent().unwrap_or_else(|| Path::new(".")))
     .arg(manifest_path)
     .env("CARGO_NET_OFFLINE", "true");
     if let Some(home) = temp_home {
@@ -747,12 +760,11 @@ fn sync_workspace(
 
     if let Some(root_doc) = parsed.get_mut(&ws.root_manifest) {
         let before = root_doc.to_string();
-        patch_release_profile(root_doc);
-        if is_multi_member_workspace
-            && let Some(ws_tbl) = ensure_table(root_doc.as_table_mut(), "workspace")
-            && let Some(lints_tbl) = ensure_implicit_table(ws_tbl, "lints")
-            && let Some(clippy_tbl) = ensure_table(lints_tbl, "clippy")
-        {
+        patch_release_profile(root_doc)?;
+        if is_multi_member_workspace {
+            let ws_tbl = ensure_table(root_doc.as_table_mut(), "workspace")?;
+            let lints_tbl = ensure_implicit_table(ws_tbl, "lints")?;
+            let clippy_tbl = ensure_table(lints_tbl, "clippy")?;
             patch_clippy_lints(clippy_tbl);
         }
         let after = root_doc.to_string();
@@ -769,26 +781,39 @@ fn sync_workspace(
             continue;
         };
         let before = member_doc.to_string();
-        if is_multi_member_workspace {
-            let has_local_clippy = member_doc
-                .get("lints")
-                .and_then(|l| l.get("clippy"))
-                .is_some();
-            if has_local_clippy {
-                if let Some(lints_tbl) = ensure_implicit_table(member_doc.as_table_mut(), "lints")
-                    && let Some(clippy_tbl) = ensure_table(lints_tbl, "clippy")
-                {
-                    patch_clippy_lints(clippy_tbl);
-                }
-            } else if let Some(lints_tbl) = ensure_table(member_doc.as_table_mut(), "lints")
-                && lints_tbl.get("workspace").and_then(Item::as_bool) != Some(true)
+        let lints = member_doc.get("lints");
+        let inherits = lints
+            .and_then(|l| l.get("workspace"))
+            .and_then(Item::as_bool)
+            == Some(true);
+        if inherits {
+            if lints
+                .and_then(Item::as_table_like)
+                .is_some_and(|t| t.len() != 1)
             {
-                lints_tbl.clear();
-                lints_tbl.insert("workspace", toml_edit::value(true));
+                return Err(format!(
+                    "{}: lints.workspace conflicts with local lint entries",
+                    member.display()
+                ));
             }
-        } else if let Some(lints_tbl) = ensure_implicit_table(member_doc.as_table_mut(), "lints")
-            && let Some(clippy_tbl) = ensure_table(lints_tbl, "clippy")
-        {
+            if !is_multi_member_workspace {
+                return Err(format!(
+                    "{}: lints.workspace requires a workspace",
+                    member.display()
+                ));
+            }
+        } else if is_multi_member_workspace && lints.is_none() {
+            let lints_tbl = ensure_table(member_doc.as_table_mut(), "lints")?;
+            lints_tbl.insert("workspace", toml_edit::value(true));
+        } else {
+            let lints_tbl = ensure_implicit_table(member_doc.as_table_mut(), "lints")?;
+            if lints_tbl.contains_key("workspace") {
+                return Err(format!(
+                    "{}: cannot combine lints.workspace with local lints",
+                    member.display()
+                ));
+            }
+            let clippy_tbl = ensure_table(lints_tbl, "clippy")?;
             patch_clippy_lints(clippy_tbl);
         }
 
@@ -805,13 +830,9 @@ fn sync_workspace(
     Ok(changed_files)
 }
 
-fn patch_release_profile(doc: &mut DocumentMut) {
-    let Some(profile_tbl) = ensure_implicit_table(doc.as_table_mut(), "profile") else {
-        return;
-    };
-    let Some(release_tbl) = ensure_table(profile_tbl, "release") else {
-        return;
-    };
+fn patch_release_profile(doc: &mut DocumentMut) -> Result<(), String> {
+    let profile_tbl = ensure_implicit_table(doc.as_table_mut(), "profile")?;
+    let release_tbl = ensure_table(profile_tbl, "release")?;
 
     if let Some(opt) = release_tbl.get("opt-level")
         && opt.as_integer() != Some(3)
@@ -829,10 +850,11 @@ fn patch_release_profile(doc: &mut DocumentMut) {
     if !strip_ok {
         release_tbl.insert("strip", toml_edit::value(true));
     }
+    Ok(())
 }
 
 fn patch_clippy_lints(clippy_tbl: &mut Table) {
-    let mut max_group_prio: i64 = -1;
+    let mut max_group_prio: i64 = i64::MIN;
     for key in CLIPPY_DENIED_GROUPS {
         let valid = clippy_tbl
             .get(key)
@@ -843,6 +865,7 @@ fn patch_clippy_lints(clippy_tbl: &mut Table) {
                 max_group_prio = prio;
             }
         } else {
+            max_group_prio = max_group_prio.max(-1);
             let mut inline = InlineTable::new();
             inline.insert("level", Value::from("deny"));
             inline.insert("priority", Value::from(-1));
@@ -851,30 +874,162 @@ fn patch_clippy_lints(clippy_tbl: &mut Table) {
     }
 
     for key in CLIPPY_DENIED_LINTS {
-        let valid = clippy_tbl
-            .get(key)
-            .and_then(parse_lint_spec)
+        let spec = clippy_tbl.get(key).and_then(parse_lint_spec);
+        let valid = spec
             .is_some_and(|(lvl, prio)| (lvl == "deny" || lvl == "forbid") && prio > max_group_prio);
         if !valid {
-            clippy_tbl.insert(key, toml_edit::value("deny"));
+            let level = if spec.is_some_and(|(lvl, _)| lvl == "forbid") {
+                "forbid"
+            } else {
+                "deny"
+            };
+            let priority = max_group_prio.saturating_add(1);
+            if priority <= 0 {
+                clippy_tbl.insert(key, toml_edit::value(level));
+            } else {
+                let mut inline = InlineTable::new();
+                inline.insert("level", Value::from(level));
+                inline.insert("priority", Value::from(priority));
+                clippy_tbl.insert(key, Item::Value(Value::InlineTable(inline)));
+            }
         }
     }
 }
 
-fn ensure_table<'a>(parent: &'a mut Table, key: &str) -> Option<&'a mut Table> {
-    if !parent.get(key).is_some_and(Item::is_table) {
+fn ensure_table<'a>(parent: &'a mut Table, key: &str) -> Result<&'a mut Table, String> {
+    if !parent.contains_key(key) {
         parent.insert(key, Item::Table(Table::new()));
     }
-    parent.get_mut(key).and_then(Item::as_table_mut)
+    if parent
+        .get(key)
+        .is_some_and(|item| item.as_inline_table().is_some())
+    {
+        let item = parent
+            .remove(key)
+            .ok_or_else(|| format!("{key}: expected a table"))?;
+        let table = item
+            .into_table()
+            .map_err(|_| format!("{key}: expected a table"))?;
+        parent.insert(key, Item::Table(table));
+    }
+    parent
+        .get_mut(key)
+        .and_then(Item::as_table_mut)
+        .ok_or_else(|| format!("{key}: expected a table; cannot preserve existing value"))
 }
 
-fn ensure_implicit_table<'a>(parent: &'a mut Table, key: &str) -> Option<&'a mut Table> {
-    if !parent.get(key).is_some_and(Item::is_table) {
-        let mut tbl = Table::new();
-        tbl.set_implicit(true);
-        parent.insert(key, Item::Table(tbl));
+fn ensure_implicit_table<'a>(parent: &'a mut Table, key: &str) -> Result<&'a mut Table, String> {
+    if !parent.contains_key(key) {
+        let mut table = Table::new();
+        table.set_implicit(true);
+        parent.insert(key, Item::Table(table));
     }
-    parent.get_mut(key).and_then(Item::as_table_mut)
+    ensure_table(parent, key)
+}
+
+// Reject conflicting configuration rather than deleting user-owned files or pretending
+// the managed root configuration is the one Cargo or Clippy will use.
+fn config_conflicts(root: &Path, tracked: &TrackedFiles) -> Vec<PathBuf> {
+    let mut candidates = BTreeSet::new();
+    candidates.insert(root.join(".cargo/config"));
+    candidates.insert(root.join(".clippy.toml"));
+    for path in tracked.files.iter().chain(tracked.manifests.iter()) {
+        if path != &root.join("clippy.toml") && path != &root.join(".cargo/config.toml") {
+            let name = path.file_name().and_then(|n| n.to_str());
+            if matches!(name, Some("clippy.toml" | ".clippy.toml"))
+                || (matches!(name, Some("config" | "config.toml"))
+                    && path
+                        .parent()
+                        .and_then(Path::file_name)
+                        .is_some_and(|n| n == ".cargo"))
+            {
+                candidates.insert(path.clone());
+            }
+        }
+        let mut dir = path.parent();
+        while let Some(current) = dir {
+            if !current.starts_with(root) || current == root {
+                break;
+            }
+            candidates.insert(current.join("clippy.toml"));
+            candidates.insert(current.join(".clippy.toml"));
+            candidates.insert(current.join(".cargo/config"));
+            candidates.insert(current.join(".cargo/config.toml"));
+            dir = current.parent();
+        }
+    }
+    candidates
+        .into_iter()
+        .filter(|path| {
+            if path.symlink_metadata().is_err() {
+                return false;
+            }
+            if path == &root.join(".cargo/config") || path == &root.join(".clippy.toml") {
+                return true;
+            }
+            let Ok(doc) = read_toml_doc(path) else {
+                return true;
+            };
+            if path
+                .parent()
+                .and_then(Path::file_name)
+                .is_some_and(|name| name == ".cargo")
+            {
+                let age = doc
+                    .get("registry")
+                    .and_then(|t| t.get("global-min-publish-age"));
+                let resolver = doc
+                    .get("resolver")
+                    .and_then(|t| t.get("incompatible-publish-age"));
+                age.is_some_and(|v| !v.as_str().is_some_and(cargo_age_is_valid))
+                    || resolver.is_some_and(|v| v.as_str() != Some("deny"))
+            } else {
+                CLIPPY_TEST_FLAGS
+                    .iter()
+                    .any(|key| doc.get(key).and_then(Item::as_bool) != Some(true))
+            }
+        })
+        .collect()
+}
+
+fn reject_symlinks(root: &Path, path: &Path) -> Result<(), String> {
+    let relative = path
+        .strip_prefix(root)
+        .map_err(|_| format!("{}: outside checkout", path.display()))?;
+    let mut current = root.to_path_buf();
+    for component in relative.components() {
+        current.push(component);
+        match std::fs::symlink_metadata(&current) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err(format!(
+                    "{}: symlinks are not allowed in managed configuration paths",
+                    current.display()
+                ));
+            }
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => break,
+            Err(err) => return Err(format!("cannot inspect '{}': {err}", current.display())),
+        }
+    }
+    Ok(())
+}
+
+fn validate_config_paths(root: &Path, tracked: &TrackedFiles) -> Result<(), String> {
+    reject_symlinks(root, &root.join("clippy.toml"))?;
+    reject_symlinks(root, &root.join(".cargo/config.toml"))?;
+    if let Some(path) = config_conflicts(root, tracked).first() {
+        return Err(format!(
+            "{}: conflicting Cargo or Clippy configuration; resolve it manually",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+fn check_config_conflicts(root: &Path, tracked: &TrackedFiles, reporter: &mut Reporter) {
+    for path in config_conflicts(root, tracked) {
+        reporter.error("config-policy", Some(&path), "conflicting Cargo or Clippy configuration may override managed policy; resolve it manually");
+    }
 }
 
 fn read_toml_doc(path: &Path) -> Result<DocumentMut, String> {

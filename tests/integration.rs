@@ -448,3 +448,275 @@ fn init_rust_single_crate_and_workspace_pass_stencil_check() {
         );
     }
 }
+
+#[test]
+fn init_protects_generated_files_and_rejects_invalid_names() {
+    for file in ["README.md", "LICENSE-MIT", "LICENSE-APACHE"] {
+        let tmp = TempDir::new().unwrap();
+        write_file(tmp.path(), file, "keep me\n");
+        let out = run_stencil(tmp.path(), &["init", "rust", ".", "--name", "demo"]);
+        assert!(!out.status.success(), "init overwrote {file}");
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join(file)).unwrap(),
+            "keep me\n"
+        );
+        assert!(!tmp.path().join("Cargo.toml").exists());
+    }
+    for name in ["../escape", "bad/name", "bad name"] {
+        let tmp = TempDir::new().unwrap();
+        let out = run_stencil(
+            tmp.path(),
+            &["init", "rust", ".", "--workspace", "--name", name],
+        );
+        assert!(!out.status.success(), "accepted name {name:?}");
+        assert!(!tmp.path().join("Cargo.toml").exists());
+    }
+}
+
+#[test]
+fn init_lockfile_is_usable_offline() {
+    for workspace in [false, true] {
+        let tmp = TempDir::new().unwrap();
+        let mut args = vec!["init", "rust", ".", "--name", "demo"];
+        if workspace {
+            args.push("--workspace");
+        }
+        let out = run_stencil(tmp.path(), &args);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(tmp.path().join("Cargo.lock").is_file());
+        let cargo = Command::new("cargo")
+            .current_dir(tmp.path())
+            .args(["metadata", "--offline", "--locked", "--format-version", "1"])
+            .output()
+            .unwrap();
+        assert!(
+            cargo.status.success(),
+            "{}",
+            String::from_utf8_lossy(&cargo.stderr)
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn init_rejects_symlinked_generated_directory() {
+    use std::os::unix::fs::symlink;
+    let tmp = TempDir::new().unwrap();
+    let outside = TempDir::new().unwrap();
+    symlink(outside.path(), tmp.path().join("src")).unwrap();
+    let out = run_stencil(
+        tmp.path(),
+        &["init", "rust", ".", "--name", "demo", "--force"],
+    );
+    assert!(!out.status.success());
+    assert!(!outside.path().join("main.rs").exists());
+}
+
+#[test]
+fn facade_rejects_unsafe_license_filenames() {
+    for filename in ["../escape", "nested/LICENSE", "README.md", "README.yml"] {
+        let tmp = setup_git_repo();
+        let config = sample_readme_yml().replace("    - MIT\n    - APACHE-2.0", "    - MIT")
+            + &format!("  filename: \"{filename}\"\n");
+        write_file(tmp.path(), "README.yml", &config);
+        let out = run_stencil(tmp.path(), &["sync"]);
+        assert!(!out.status.success(), "accepted filename {filename}");
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join("README.yml")).unwrap(),
+            config
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn facade_rejects_symlinked_output() {
+    use std::os::unix::fs::symlink;
+    let tmp = setup_git_repo();
+    let outside = TempDir::new().unwrap();
+    write_file(outside.path(), "license", "keep me\n");
+    write_file(tmp.path(), "README.yml", sample_readme_yml());
+    symlink(
+        outside.path().join("license"),
+        tmp.path().join("LICENSE-MIT"),
+    )
+    .unwrap();
+    let out = run_stencil(tmp.path(), &["sync"]);
+    assert!(!out.status.success());
+    assert_eq!(
+        std::fs::read_to_string(outside.path().join("license")).unwrap(),
+        "keep me\n"
+    );
+}
+
+#[test]
+fn facade_multiple_holders_and_custom_apache_badge() {
+    let tmp = setup_git_repo();
+    let config = sample_readme_yml()
+        .replace("    - MIT\n    - APACHE-2.0", "    - APACHE-2.0")
+        .replace(
+            "holder: \"Delnegend\"",
+            "holder: [\"Alice Example\", \"Bob Example\"]",
+        )
+        + "  filename: COPYING-APACHE\n";
+    write_file(tmp.path(), "README.yml", &config);
+    let out = run_stencil(tmp.path(), &["sync"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let license = std::fs::read_to_string(tmp.path().join("COPYING-APACHE")).unwrap();
+    assert!(license.contains("Alice Example") && license.contains("Bob Example"));
+    let readme = std::fs::read_to_string(tmp.path().join("README.md")).unwrap();
+    assert!(readme.contains("](COPYING-APACHE)"));
+}
+
+#[test]
+fn sync_preserves_inline_toml_and_forbid_priority() {
+    let tmp = setup_git_repo();
+    write_file(tmp.path(), "README.yml", sample_readme_yml());
+    write_file(
+        tmp.path(),
+        "Cargo.toml",
+        r#"[package]
+name = "demo"
+version = "0.1.0"
+edition = "2024"
+
+
+[lints.clippy]
+pedantic = { level = "deny", priority = -2 }
+nursery = { level = "deny", priority = -2 }
+unwrap_used = { level = "forbid", priority = -2 }
+custom_lint = "warn"
+
+[profile]
+release = { debug = true }
+"#,
+    );
+    write_file(tmp.path(), "src/lib.rs", "pub fn demo() {}\n");
+    write_file(tmp.path(), "frontend/bun.lock", "{}");
+    write_file(
+        tmp.path(),
+        "frontend/bunfig.toml",
+        "install = { minimumReleaseAge = 1, exact = true }\n",
+    );
+    git(tmp.path(), &["add", "-A"]);
+    let out = run_stencil(tmp.path(), &["sync"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let cargo = std::fs::read_to_string(tmp.path().join("Cargo.toml")).unwrap();
+    assert!(cargo.contains("custom_lint") && cargo.contains("debug = true"));
+    assert!(cargo.contains("forbid") && cargo.contains("-2"));
+    let bun = std::fs::read_to_string(tmp.path().join("frontend/bunfig.toml")).unwrap();
+    assert!(bun.contains("exact = true") && bun.contains("minimumReleaseAge"));
+}
+
+#[test]
+fn workspace_sync_preserves_member_lints() {
+    let tmp = setup_git_repo();
+    write_file(tmp.path(), "README.yml", sample_readme_yml());
+    write_file(
+        tmp.path(),
+        "Cargo.toml",
+        "[workspace]\nresolver = \"2\"\nmembers = [\"crates/a\"]\n",
+    );
+    write_file(
+        tmp.path(),
+        "crates/a/Cargo.toml",
+        "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[lints.rust]\nunsafe_code = \"forbid\"\n",
+    );
+    write_file(tmp.path(), "crates/a/src/lib.rs", "pub fn a() {}\n");
+    git(tmp.path(), &["add", "-A"]);
+    let out = run_stencil(tmp.path(), &["sync"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let member = std::fs::read_to_string(tmp.path().join("crates/a/Cargo.toml")).unwrap();
+    assert!(member.contains("unsafe_code") && member.contains("forbid"));
+}
+
+#[test]
+fn skip_facade_and_docs_require_real_links() {
+    let tmp = setup_git_repo();
+    write_file(tmp.path(), "README.yml", "not: [valid facade\n");
+    write_file(tmp.path(), "README.md", "Mention docs/guide.md in prose.\n");
+    write_file(tmp.path(), "docs/guide.md", "# Guide\n");
+    git(tmp.path(), &["add", "-A"]);
+    let out = run_stencil(tmp.path(), &["check", "--skip", "facade"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("docs/guide.md"));
+    write_file(tmp.path(), "README.md", "[Guide](docs/guide.md)\n");
+    let out = run_stencil(tmp.path(), &["check", "--skip", "facade"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn github_annotations_use_workspace_relative_nested_paths() {
+    let tmp = setup_git_repo();
+    write_file(tmp.path(), "nested/notes.txt", "bad \u{2014} dash\n");
+    git(tmp.path(), &["add", "-A"]);
+    let out = Command::new(stencil_bin())
+        .current_dir(tmp.path().join("nested"))
+        .env("GITHUB_WORKSPACE", tmp.path())
+        .args([
+            "check",
+            "--skip",
+            "facade,config-policy,docs-references",
+            "--format",
+            "github",
+        ])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("file=nested/notes.txt"));
+}
+
+#[cfg(unix)]
+#[test]
+fn emdash_reports_unreadable_files_and_does_not_block_on_fifo() {
+    use std::os::unix::fs::symlink;
+    let tmp = setup_git_repo();
+    write_file(tmp.path(), "unreadable.txt", "original\n");
+    write_file(tmp.path(), "pipe.txt", "original\n");
+    git(tmp.path(), &["add", "-A"]);
+    std::fs::remove_file(tmp.path().join("unreadable.txt")).unwrap();
+    symlink("missing-target", tmp.path().join("unreadable.txt")).unwrap();
+    std::fs::remove_file(tmp.path().join("pipe.txt")).unwrap();
+    assert!(
+        Command::new("mkfifo")
+            .arg(tmp.path().join("pipe.txt"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let out = Command::new("timeout")
+        .current_dir(tmp.path())
+        .env_remove("GITHUB_ACTIONS")
+        .args([
+            "5s",
+            stencil_bin(),
+            "check",
+            "--skip",
+            "facade,config-policy,docs-references",
+        ])
+        .output()
+        .unwrap();
+    assert_ne!(out.status.code(), Some(124), "check blocked on FIFO");
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("unreadable.txt"));
+}

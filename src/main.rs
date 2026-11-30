@@ -47,6 +47,16 @@ fn resolve_root(path: &Path) -> Result<(PathBuf, Option<PathBuf>), String> {
             .map_err(|err| format!("cannot resolve '{}': {err}", path.display()))?;
         Ok((canonical, None))
     } else {
+        if std::fs::symlink_metadata(path)
+            .map_err(|err| format!("cannot access '{}': {err}", path.display()))?
+            .file_type()
+            .is_symlink()
+        {
+            return Err(format!(
+                "facade file '{}' must not be a symlink",
+                path.display()
+            ));
+        }
         let canonical_file = path
             .canonicalize()
             .map_err(|err| format!("cannot resolve '{}': {err}", path.display()))?;
@@ -105,7 +115,9 @@ fn run_check(args: &CheckArgs) -> Result<bool, String> {
     let mut reporter = Reporter::new(&root, format);
 
     if let Some(facade_file) = explicit_facade {
-        facade::check_facade_file(&facade_file, &mut reporter);
+        if !skips.contains("facade") {
+            facade::check_facade_file(&facade_file, &mut reporter);
+        }
     } else {
         let tracked = git::discover_tracked(&root)?;
 

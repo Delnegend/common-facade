@@ -28,11 +28,16 @@ pub fn discover_tracked(root: &Path) -> Result<TrackedFiles, String> {
         .arg("-C")
         .arg(root)
         .args(["ls-files", "--stage", "-z"])
+        .env("LC_ALL", "C")
         .output()
         .map_err(|err| format!("failed to run git ls-files: {err}"))?;
 
     if !output.status.success() {
-        return discover_filesystem(root);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if stderr.contains("not a git repository") {
+            return discover_filesystem(root);
+        }
+        return Err(format!("git ls-files failed: {}", stderr.trim()));
     }
 
     let mut tracked = TrackedFiles {

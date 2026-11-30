@@ -4,7 +4,7 @@
 
 **Opinionated Rust CLI and GitHub Action that scaffolds, syncs, and validates repository facades, Rust/Bun configs, and doc standards.**
 
-[![CI](https://badgers.space/github/checks/Delnegend/stencil/main?corner_radius=0&label=build)](https://github.com/Delnegend/stencil/actions)
+[![CI](https://github.com/Delnegend/stencil/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Delnegend/stencil/actions/workflows/ci.yml)
 [![Release](https://badgers.space/github/release/Delnegend/stencil?corner_radius=0&color=ea7233)](https://github.com/Delnegend/stencil/releases)
 [![License](https://badgers.space/badge/license/MIT%20%7C%20Apache-2.0/007ec6?corner_radius=0)](LICENSE-MIT)
 
