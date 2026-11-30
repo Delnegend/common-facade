@@ -1,0 +1,94 @@
+use std::path::PathBuf;
+
+use clap::{Args, Parser, Subcommand, ValueEnum};
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "stencil",
+    version,
+    about = "Opinionated CLI for repo facades, Rust/Bun config sync, policy checks, and Rust scaffolding."
+)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Option<Command>,
+
+    /// Path to target directory or README.yml when running without a subcommand (defaults to sync).
+    #[arg(value_name = "PATH")]
+    pub path: Option<PathBuf>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Generate and sync managed files (README.md, LICENSE*, clippy.toml, .cargo/config.toml, Cargo.toml, bunfig.toml).
+    Sync(SyncArgs),
+
+    /// Verify all applicable repo standards without modifying files.
+    Check(CheckArgs),
+
+    /// Scaffold a new project from an opinionated starter template.
+    Init(InitArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct SyncArgs {
+    /// Target repository directory or README.yml path.
+    #[arg(default_value = ".")]
+    pub path: PathBuf,
+}
+
+#[derive(Debug, Args)]
+pub struct CheckArgs {
+    /// Target repository directory or README.yml path.
+    #[arg(default_value = ".")]
+    pub path: PathBuf,
+
+    /// Checks to skip (repeatable or comma/space-separated): facade, config-policy, docs-references, emdash.
+    #[arg(long = "skip", value_name = "CHECK")]
+    pub skip: Vec<String>,
+
+    /// Output format (auto detects `GITHUB_ACTIONS`).
+    #[arg(long = "format", value_enum, default_value_t = OutputFormat::Auto)]
+    pub format: OutputFormat,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum OutputFormat {
+    Auto,
+    Human,
+    Github,
+}
+
+#[derive(Debug, Args)]
+pub struct InitArgs {
+    #[command(subcommand)]
+    pub kind: InitKind,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum InitKind {
+    /// Scaffold a new Rust repository wired to Delnegend/actions and stencil policies.
+    Rust(InitRustArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct InitRustArgs {
+    /// Target directory to scaffold into.
+    #[arg(default_value = ".")]
+    pub dir: PathBuf,
+
+    /// Create a Cargo workspace layout with crates/<name> instead of a single crate.
+    #[arg(long)]
+    pub workspace: bool,
+
+    /// Project/crate name (defaults to directory name).
+    #[arg(long)]
+    pub name: Option<String>,
+
+    /// GitHub repository slug in owner/repo format (defaults to Delnegend/<name>).
+    #[arg(long)]
+    pub repo: Option<String>,
+
+    /// Overwrite existing files if present.
+    #[arg(long)]
+    pub force: bool,
+}

@@ -1,14 +1,9 @@
-package template
+use std::fmt::Write as _;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-import (
-	"fmt"
-	"slices"
-	"strings"
+use crate::facade::config::{Config, DocEntry, LicenseHolder};
 
-	"github.com/Delnegend/common-facade/internal/config"
-)
-
-const apache2Template = `                                 Apache License
+const APACHE2_TEMPLATE: &str = r#"                                 Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
 
@@ -209,9 +204,9 @@ const apache2Template = `                                 Apache License
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
-`
+"#;
 
-const mitTemplate = `MIT License
+const MIT_TEMPLATE: &str = r#"MIT License
 
 Copyright (c) {{HOLDER}}
 
@@ -232,170 +227,254 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-`
+"#;
 
-func BuildReadme(c *config.Config) string {
-	var out strings.Builder
-
-	// Header
-	out.WriteString("<div align=\"center\">\n\n")
-	fmt.Fprintf(&out, "# %s\n\n", c.Name)
-	fmt.Fprintf(&out, "**%s**\n\n", c.Tagline)
-
-	var badges []string
-	if c.Badges.CI.Enabled {
-		badges = append(badges, fmt.Sprintf("[![CI](https://badgers.space/github/checks/%s/%s?corner_radius=0&label=build)](https://github.com/%s/actions)",
-			c.Repo, c.Badges.CI.Branch, c.Repo))
-	}
-	if c.Badges.Release {
-		badges = append(badges, fmt.Sprintf("[![Release](https://badgers.space/github/release/%s?corner_radius=0&color=ea7233)](https://github.com/%s/releases)",
-			c.Repo, c.Repo))
-	}
-	if c.Badges.License && !c.License.Unlicensed {
-		hasMIT := slices.Contains(c.License.Types, "MIT")
-		hasApache := slices.Contains(c.License.Types, "APACHE-2.0")
-		if hasMIT && hasApache {
-			badges = append(badges, "[![License](https://badgers.space/badge/license/MIT%20%7C%20Apache-2.0/007ec6?corner_radius=0)](LICENSE-MIT)")
-		} else if hasApache {
-			badges = append(badges, "[![License](https://badgers.space/badge/license/Apache-2.0/007ec6?corner_radius=0)](LICENSE-APACHE)")
-		} else if hasMIT {
-			filename := c.License.Filename
-			if filename == "" {
-				filename = "LICENSE-MIT"
-			}
-			badges = append(badges, fmt.Sprintf("[![License](https://badgers.space/badge/license/MIT/007ec6?corner_radius=0)](%s)", filename))
-		}
-	}
-	for _, cb := range c.Badges.Custom {
-		if cb.Image != "" && cb.URL != "" {
-			label := cb.Label
-			if label == "" {
-				label = "badge"
-			}
-			badges = append(badges, fmt.Sprintf("[![%s](%s)](%s)", label, cb.Image, cb.URL))
-		}
-	}
-
-	out.WriteString(strings.Join(badges, "\n"))
-	out.WriteString("\n\n</div>\n\n---\n\n")
-
-	// Quick Start
-	out.WriteString("## Quick Start\n\n")
-	out.WriteString(strings.TrimSpace(c.QuickStart))
-	out.WriteString("\n\n")
-
-	// Highlights
-	out.WriteString("## Highlights\n\n")
-	for _, h := range c.Highlights {
-		fmt.Fprintf(&out, "- %s\n", h)
-	}
-	out.WriteString("\n")
-
-	// Documentation
-	out.WriteString("## Documentation\n\n")
-	docItems := []struct {
-		entry        config.DocEntry
-		defaultTitle string
-		defaultPath  string
-	}{
-		{c.Documentation.Architecture, "Architecture", "docs/architecture.md"},
-		{c.Documentation.Development, "Development", "docs/development.md"},
-		{c.Documentation.Deployment, "Deployment", "docs/deployment.md"},
-	}
-	for _, item := range docItems {
-		title := item.entry.Title
-		if title == "" {
-			title = item.defaultTitle
-		}
-		path := item.entry.Path
-		if path == "" {
-			path = item.defaultPath
-		}
-		if item.entry.Description != "" {
-			fmt.Fprintf(&out, "- **[%s](%s)**: %s\n", title, path, item.entry.Description)
-		} else {
-			fmt.Fprintf(&out, "- **[%s](%s)**\n", title, path)
-		}
-	}
-	out.WriteString("\n")
-
-	// License
-	out.WriteString("## License\n\n")
-	if c.License.Text != "" {
-		out.WriteString(strings.TrimSpace(c.License.Text))
-	} else if c.License.Unlicensed {
-		licText := "UNLICENSED: internal lab tool."
-		if c.License.Note != "" {
-			licText += " " + strings.TrimSpace(c.License.Note)
-		}
-		out.WriteString(licText)
-	} else {
-		hasMIT := slices.Contains(c.License.Types, "MIT")
-		hasApache := slices.Contains(c.License.Types, "APACHE-2.0")
-		var licText string
-		if hasMIT && hasApache {
-			licText = "Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option."
-		} else if hasApache {
-			filename := c.License.Filename
-			if filename == "" {
-				filename = "LICENSE-APACHE"
-			}
-			licText = fmt.Sprintf("[%s](%s)", "Apache-2.0", filename)
-		} else if hasMIT {
-			filename := c.License.Filename
-			if filename == "" {
-				filename = "LICENSE-MIT"
-			}
-			licText = fmt.Sprintf("[%s](%s)", "MIT", filename)
-		}
-		if c.License.Note != "" {
-			licText += " " + strings.TrimSpace(c.License.Note)
-		}
-		out.WriteString(licText)
-	}
-	out.WriteString("\n")
-
-	return out.String()
+#[must_use]
+pub fn current_utc_year() -> i32 {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    utc_year_from_unix_secs(secs)
 }
 
-func BuildLicenseMIT(c *config.Config, year int) string {
-	holderStr := formatHolder(c.License.Holder, year)
-	return strings.Replace(mitTemplate, "{{HOLDER}}", holderStr, 1)
+#[must_use]
+pub fn utc_year_from_unix_secs(secs: u64) -> i32 {
+    let days_u64 = secs.checked_div(86_400).unwrap_or(0);
+    let days = i64::try_from(days_u64).unwrap_or(0);
+    // Howard Hinnant's civil-from-days algorithm (days since 1970-01-01).
+    let z = days.saturating_add(719_468);
+    let era = if z >= 0 { z } else { z.saturating_sub(146_096) }
+        .checked_div(146_097)
+        .unwrap_or(0);
+    let doe = z.saturating_sub(era.saturating_mul(146_097));
+    let yoe = doe
+        .saturating_sub(doe.checked_div(1_460).unwrap_or(0))
+        .saturating_add(doe.checked_div(36_524).unwrap_or(0))
+        .saturating_sub(doe.checked_div(146_096).unwrap_or(0))
+        .checked_div(365)
+        .unwrap_or(0);
+    let mut y = yoe.saturating_add(era.saturating_mul(400));
+    let doy = doe.saturating_sub(
+        365_i64
+            .saturating_mul(yoe)
+            .saturating_add(yoe.checked_div(4).unwrap_or(0))
+            .saturating_sub(yoe.checked_div(100).unwrap_or(0)),
+    );
+    let mp = 5_i64
+        .saturating_mul(doy)
+        .saturating_add(2)
+        .checked_div(153)
+        .unwrap_or(0);
+    let m = if mp < 10 {
+        mp.saturating_add(3)
+    } else {
+        mp.saturating_sub(9)
+    };
+    if m <= 2 {
+        y = y.saturating_add(1);
+    }
+    i32::try_from(y).unwrap_or(1970)
 }
 
-func BuildLicenseApache(c *config.Config, year int) string {
-	holderStr := "Delnegend"
-	if c.License.Holder != nil {
-		if s, ok := c.License.Holder.(string); ok && s != "" {
-			holderStr = s
-		}
-	}
-	res := strings.Replace(apache2Template, "{{YEAR}}", fmt.Sprintf("%d", year), 1)
-	return strings.Replace(res, "{{HOLDER}}", holderStr, 1)
+#[must_use]
+pub fn build_readme(cfg: &Config) -> String {
+    let mut out = String::new();
+
+    out.push_str("<div align=\"center\">\n\n");
+    let _ = writeln!(out, "# {}\n", cfg.name);
+    let _ = writeln!(out, "**{}**\n", cfg.tagline);
+    out.push_str(&build_badges(cfg).join("\n"));
+    out.push_str("\n\n</div>\n\n---\n\n");
+
+    out.push_str("## Quick Start\n\n");
+    out.push_str(cfg.quick_start.trim());
+    out.push_str("\n\n");
+
+    out.push_str("## Highlights\n\n");
+    for item in &cfg.highlights {
+        let _ = writeln!(out, "- {item}");
+    }
+    out.push('\n');
+
+    out.push_str("## Documentation\n\n");
+    write_documentation(&mut out, cfg);
+    out.push('\n');
+
+    out.push_str("## License\n\n");
+    write_license_section(&mut out, cfg);
+    out.push('\n');
+
+    out
 }
 
-func formatHolder(h any, year int) string {
-	if h == nil {
-		return fmt.Sprintf("%d Delnegend", year)
-	}
-	switch val := h.(type) {
-	case string:
-		if strings.HasPrefix(val, "Copyright") {
-			return val
-		}
-		return fmt.Sprintf("%d %s", year, val)
-	case []any:
-		var lines []string
-		for _, item := range val {
-			s := fmt.Sprint(item)
-			if strings.HasPrefix(s, "Copyright") {
-				lines = append(lines, s)
-			} else {
-				lines = append(lines, fmt.Sprintf("Copyright (c) %d %s", year, s))
-			}
-		}
-		return strings.Join(lines, "\n")
-	default:
-		return fmt.Sprintf("%d Delnegend", year)
-	}
+fn build_badges(cfg: &Config) -> Vec<String> {
+    let mut badges = Vec::new();
+    if cfg.badges.ci.enabled {
+        badges.push(format!(
+            "[![CI](https://badgers.space/github/checks/{}/{}?corner_radius=0&label=build)](https://github.com/{}/actions)",
+            cfg.repo, cfg.badges.ci.branch, cfg.repo
+        ));
+    }
+    if cfg.badges.release {
+        badges.push(format!(
+            "[![Release](https://badgers.space/github/release/{}?corner_radius=0&color=ea7233)](https://github.com/{}/releases)",
+            cfg.repo, cfg.repo
+        ));
+    }
+    if cfg.badges.license && !cfg.license.unlicensed {
+        let has_mit = cfg.license.types.iter().any(|t| t == "MIT");
+        let has_apache = cfg.license.types.iter().any(|t| t == "APACHE-2.0");
+        if has_mit && has_apache {
+            badges.push(
+                "[![License](https://badgers.space/badge/license/MIT%20%7C%20Apache-2.0/007ec6?corner_radius=0)](LICENSE-MIT)"
+                    .to_string(),
+            );
+        } else if has_apache {
+            badges.push(
+                "[![License](https://badgers.space/badge/license/Apache-2.0/007ec6?corner_radius=0)](LICENSE-APACHE)"
+                    .to_string(),
+            );
+        } else if has_mit {
+            let filename = if cfg.license.filename.is_empty() {
+                "LICENSE-MIT"
+            } else {
+                cfg.license.filename.as_str()
+            };
+            badges.push(format!(
+                "[![License](https://badgers.space/badge/license/MIT/007ec6?corner_radius=0)]({filename})"
+            ));
+        }
+    }
+    for custom in &cfg.badges.custom {
+        if !custom.image.is_empty() && !custom.url.is_empty() {
+            let label = if custom.label.is_empty() {
+                "badge"
+            } else {
+                custom.label.as_str()
+            };
+            badges.push(format!("[![{label}]({})]({})", custom.image, custom.url));
+        }
+    }
+    badges
+}
+
+fn write_documentation(out: &mut String, cfg: &Config) {
+    let doc_items: [(&DocEntry, &str, &str); 3] = [
+        (
+            &cfg.documentation.architecture,
+            "Architecture",
+            "docs/architecture.md",
+        ),
+        (
+            &cfg.documentation.development,
+            "Development",
+            "docs/development.md",
+        ),
+        (
+            &cfg.documentation.deployment,
+            "Deployment",
+            "docs/deployment.md",
+        ),
+    ];
+    for (entry, default_title, default_path) in doc_items {
+        let title = if entry.title.is_empty() {
+            default_title
+        } else {
+            entry.title.as_str()
+        };
+        let path = if entry.path.is_empty() {
+            default_path
+        } else {
+            entry.path.as_str()
+        };
+        if entry.description.is_empty() {
+            let _ = writeln!(out, "- **[{title}]({path})**");
+        } else {
+            let _ = writeln!(out, "- **[{title}]({path})**: {}", entry.description);
+        }
+    }
+}
+
+fn write_license_section(out: &mut String, cfg: &Config) {
+    if !cfg.license.text.is_empty() {
+        out.push_str(cfg.license.text.trim());
+        return;
+    }
+    if cfg.license.unlicensed {
+        out.push_str("UNLICENSED: internal lab tool.");
+        if !cfg.license.note.is_empty() {
+            out.push(' ');
+            out.push_str(cfg.license.note.trim());
+        }
+        return;
+    }
+
+    let has_mit = cfg.license.types.iter().any(|t| t == "MIT");
+    let has_apache = cfg.license.types.iter().any(|t| t == "APACHE-2.0");
+    let mut lic_text = if has_mit && has_apache {
+        "Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option."
+            .to_string()
+    } else if has_apache {
+        let filename = if cfg.license.filename.is_empty() {
+            "LICENSE-APACHE"
+        } else {
+            cfg.license.filename.as_str()
+        };
+        format!("[Apache-2.0]({filename})")
+    } else if has_mit {
+        let filename = if cfg.license.filename.is_empty() {
+            "LICENSE-MIT"
+        } else {
+            cfg.license.filename.as_str()
+        };
+        format!("[MIT]({filename})")
+    } else {
+        String::new()
+    };
+    if !cfg.license.note.is_empty() {
+        lic_text.push(' ');
+        lic_text.push_str(cfg.license.note.trim());
+    }
+    out.push_str(&lic_text);
+}
+
+#[must_use]
+pub fn build_license_mit(cfg: &Config, year: i32) -> String {
+    let holder = format_holder(cfg.license.holder.as_ref(), year);
+    MIT_TEMPLATE.replacen("{{HOLDER}}", &holder, 1)
+}
+
+#[must_use]
+pub fn build_license_apache(cfg: &Config, year: i32) -> String {
+    let holder = match cfg.license.holder.as_ref() {
+        Some(LicenseHolder::Single(name)) if !name.is_empty() => name.as_str(),
+        _ => "Delnegend",
+    };
+    APACHE2_TEMPLATE
+        .replacen("{{YEAR}}", &year.to_string(), 1)
+        .replacen("{{HOLDER}}", holder, 1)
+}
+
+fn format_holder(holder: Option<&LicenseHolder>, year: i32) -> String {
+    match holder {
+        None => format!("{year} Delnegend"),
+        Some(LicenseHolder::Single(name)) => {
+            if name.starts_with("Copyright") {
+                name.clone()
+            } else {
+                format!("{year} {name}")
+            }
+        }
+        Some(LicenseHolder::Multiple(items)) => items
+            .iter()
+            .map(|item| {
+                if item.starts_with("Copyright") {
+                    item.clone()
+                } else {
+                    format!("Copyright (c) {year} {item}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+    }
 }

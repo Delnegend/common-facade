@@ -12,8 +12,6 @@ on:
         required: false
         type: boolean
         default: false
-  schedule:
-    - cron: '0 0 * * 0' # Weekly: Sunday 00:00 UTC
 
 concurrency:
   group: release-main
@@ -44,15 +42,12 @@ jobs:
           persist-credentials: true
           fetch-depth: 0
 
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
-        with:
-          go-version-file: go.mod
-          cache: true
 
       - name: Calculate Next SemVer
         id: semver
-        uses: ietf-tools/semver-action@c90370b2958652d71c06a3484129a4d423a6d8a8 # v1
+        uses: ietf-tools/semver-action@46feaa27e7375da0e3d602721e9fb9573598b880 # v1
         with:
           token: ${{ github.token }}
           fallbackTag: v0.0.0
@@ -72,46 +67,36 @@ jobs:
           semver-next-strict: ${{ steps.semver.outputs.nextStrict }}
 
   build:
-    name: Build (${{ matrix.goos }}/${{ matrix.goarch }})
+    name: Build Linux x86_64 binary
     needs: prepare
     if: needs.prepare.outputs.skip != 'true'
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - goos: linux
-            goarch: amd64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.prepare.outputs.ref }}
-          fetch-depth: 0
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Build binary
+      - name: Install musl linker
         shell: bash
-        env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-          CGO_ENABLED: "0"
         run: |
-          set -euo pipefail
-          ext=""
-          if [ "$GOOS" = "windows" ]; then ext=".exe"; fi
-          GOOS="$GOOS" GOARCH="$GOARCH" CGO_ENABLED=0 go build -o "common-facade$ext" .
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends musl-tools
 
-      - name: Package artifact
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          targets: x86_64-unknown-linux-musl
+
+      - name: Build executable
+        shell: bash
+        run: cargo build --release --locked --target x86_64-unknown-linux-musl
+
+      - name: Package executable
         uses: Delnegend/actions/package-artifact@main  # nosemgrep
         with:
-          name: common-facade
+          name: stencil
           version: ${{ needs.prepare.outputs.version }}
-          target: ${{ matrix.goos }}-${{ matrix.goarch }}
-          source: common-facade
+          target: x86_64-unknown-linux-musl
+          source: target/x86_64-unknown-linux-musl/release/stencil
           extra: LICENSE-MIT LICENSE-APACHE
 
   publish:
@@ -120,8 +105,9 @@ jobs:
     if: needs.prepare.outputs.skip != 'true'
     runs-on: ubuntu-latest
     steps:
-      - name: Publish release
+      - name: Publish Consolidated Release
         uses: Delnegend/actions/publish-release@main  # nosemgrep
         with:
           ref: ${{ needs.prepare.outputs.ref }}
           publish: ${{ needs.prepare.outputs.publish }}
+          download: "true"

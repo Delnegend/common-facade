@@ -1,26 +1,19 @@
 # Architecture
 
-`common-facade` is a standalone CLI tool written in Go that reads `README.yml`, validates its fields against a strict layout specification, and generates standardized `README.md`, `LICENSE-MIT`, and `LICENSE-APACHE` files.
+`stencil` is a standalone Rust CLI and composite GitHub Action that keeps repository facades, language configuration policies, and Rust starter templates consistent across a multi-repo fleet.
 
-## Workflow Pipeline
+## Pipeline
 
-1. **Discovery & Resolution**: Resolves target directory or path to `README.yml`.
-2. **Schema & Layout Enforcement**: Uses strict AST-level YAML decoding (`KnownFields(true)`) to reject any custom or unrecognized sections. Requires:
-   - `name`, `repo`, `tagline`
-   - `badges` (`ci`, `release`, `license`)
-   - `quick_start`
-   - `highlights`
-   - `documentation` (`architecture`, `development`, `deployment`)
-   - `license` (`type: false` or `["MIT", "APACHE-2.0"]`)
-3. **Template Rendering**: Builds Markdown with centered headers, badgers.space badges, and standardized documentation links.
-4. **License Generation**: Uses full text templates for MIT and Apache 2.0 licenses, stamping the current UTC year automatically.
-5. **Drift Verification (`check`)**: Compares memory-rendered buffers against on-disk files. Exits with code 1 if files are missing or modified.
+1. **Facade (`src/facade/`)**: Parses `README.yml` with strict unknown-field rejection (`serde-saphyr`), generates `README.md` and `LICENSE*` files, and checks on-disk drift.
+2. **Policy Engine (`src/policy/`)**:
+   - **Rust (`rust.rs`)**: Enforces and syncs `clippy.toml`, `.cargo/config.toml` (14-day publish quarantine), `[profile.release]`, and strict `[lints.clippy]` / `[workspace.lints.clippy]` across single-crate and workspace repos using `cargo metadata --offline` and `toml_edit`.
+   - **Bun (`bun.rs`)**: Enforces and syncs `bunfig.toml` `[install].minimumReleaseAge >= 1209600` beside every tracked `bun.lock` or `bun.lockb`.
+   - **Docs references (`docs.rs`)**: Ensures every `docs/**/*.md` file is linked from `README.md`.
+   - **Em dashes (`emdash.rs`)**: Rejects `U+2014` in tracked text files.
+3. **Scaffolder (`src/init/`)**: `stencil init rust [--workspace]` writes a Day-0 Rust repository (`Cargo.toml`, `clippy.toml`, `.cargo/config.toml`, `.justfile`, `.github/workflows/`, `README.yml`, and `docs/`) and generates `README.md` and `LICENSE*`.
 
 ## Module Structure
 
-The project follows the standard Go `internal/` package layout to keep concerns separated:
-
-- `main.go`: Thin entrypoint dispatching CLI flags and arguments.
-- `internal/config`: YAML schema parsing, AST decoding, custom unmarshalers, and structural validation.
-- `internal/template`: Markdown and license generation logic and embedded license templates.
-- `internal/generator`: Target discovery, file diffing / drift detection (`check`), and file writing.
+- `src/main.rs` & `src/cli.rs`: `clap` entrypoint dispatching `sync` (default), `check`, and `init rust`.
+- `src/git.rs`: Tracked file discovery via `git ls-files --stage -z` with filesystem fallback.
+- `src/report.rs`: Human-readable and GitHub Actions (`::error`/`::notice`) reporting.

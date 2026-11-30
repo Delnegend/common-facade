@@ -1,0 +1,462 @@
+use crate::policy::rust::{DEFAULT_CARGO_CONFIG_TOML, DEFAULT_CLIPPY_TOML};
+
+#[must_use]
+pub fn crate_cargo_toml(name: &str, repo: &str) -> String {
+    format!(
+        r#"[package]
+name = "{name}"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/{repo}"
+
+[dependencies]
+
+[lints.clippy]
+pedantic = {{ level = "deny", priority = -1 }}
+nursery = {{ level = "deny", priority = -1 }}
+unwrap_used = "deny"
+expect_used = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "deny"
+unreachable = "deny"
+unimplemented = "deny"
+unchecked_time_subtraction = "deny"
+todo = "deny"
+string_slice = "deny"
+panic_in_result_fn = "deny"
+panic = "deny"
+exit = "deny"
+as_conversions = "deny"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+"#
+    )
+}
+
+#[must_use]
+pub fn workspace_root_cargo_toml(name: &str, repo: &str) -> String {
+    format!(
+        r#"[workspace]
+resolver = "2"
+members = ["crates/{name}"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/{repo}"
+
+[workspace.lints.clippy]
+pedantic = {{ level = "deny", priority = -1 }}
+nursery = {{ level = "deny", priority = -1 }}
+unwrap_used = "deny"
+expect_used = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "deny"
+unreachable = "deny"
+unimplemented = "deny"
+unchecked_time_subtraction = "deny"
+todo = "deny"
+string_slice = "deny"
+panic_in_result_fn = "deny"
+panic = "deny"
+exit = "deny"
+as_conversions = "deny"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+"#
+    )
+}
+
+#[must_use]
+pub fn workspace_member_cargo_toml(name: &str) -> String {
+    format!(
+        r#"[package]
+name = "{name}"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true
+"#
+    )
+}
+
+pub const MAIN_RS: &str = r#"fn main() {
+    println!("Hello, world!");
+}
+"#;
+
+pub const GITIGNORE: &str = "\
+/target
+/dist
+";
+
+#[must_use]
+pub const fn clippy_toml() -> &'static str {
+    DEFAULT_CLIPPY_TOML
+}
+
+#[must_use]
+pub const fn cargo_config_toml() -> &'static str {
+    DEFAULT_CARGO_CONFIG_TOML
+}
+
+#[must_use]
+pub fn justfile(workspace: bool) -> String {
+    let scope = if workspace { " --workspace" } else { "" };
+    format!(
+        r#"@default:
+    just --list
+
+check:
+    cargo fmt --check
+    cargo clippy{scope} --locked --all-targets --all-features -- -D warnings
+    cargo test{scope} --locked --all-targets --all-features
+    cargo build{scope} --locked
+
+version action ver="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "{{{{action}}}}" in
+      get)
+        python3 -c "import tomllib; d = tomllib.load(open('Cargo.toml', 'rb')); print(d.get('workspace', {{}}).get('package', {{}}).get('version') or d.get('package', {{}}).get('version', ''))"
+        ;;
+      set)
+        [ -n "{{{{ver}}}}" ] || {{ echo "usage: just version set X.Y.Z" >&2; exit 1; }}
+        sed -i -E '0,/^version = ".*"/s//version = "{{{{ver}}}}"/' Cargo.toml
+        cargo check{scope} --quiet
+        ;;
+      *) echo "usage: just version get|set X.Y.Z" >&2; exit 1 ;;
+    esac
+"#
+    )
+}
+
+pub const WORKFLOW_CI: &str = r"name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check (just check)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          components: clippy, rustfmt
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+      - name: Run verification
+        shell: bash
+        run: just check
+
+  scan:
+    name: Scan
+    uses: Delnegend/actions/.github/workflows/scan.yml@main  # nosemgrep
+    permissions:
+      contents: read
+";
+
+pub const WORKFLOW_DEPS: &str = r"name: Dependency updates
+
+on:
+  schedule:
+    - cron: '0 2 * * *' # Daily 02:00 UTC
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: deps-main
+  cancel-in-progress: false
+
+jobs:
+  update:
+    uses: Delnegend/actions/.github/workflows/reusable-deps-update.yml@main  # nosemgrep
+    with:
+      cargo: true
+";
+
+pub const WORKFLOW_AUTO_MERGE: &str = r"name: Auto-merge dependencies
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  automerge:
+    uses: Delnegend/actions/.github/workflows/reusable-auto-merge.yml@main  # nosemgrep
+";
+
+const WORKFLOW_RELEASE_TEMPLATE: &str = r#"name: Release / Build Artifacts
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Empty = ship a new version. SHA = test-build it (no publish). Tag = rebuild it."
+        required: false
+        type: string
+      dry-run:
+        description: "Preview only: print each action (gate, bump, tag, build, publish) without doing any of it."
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  gate:
+    name: Gate (all of CI)
+    uses: ./.github/workflows/ci.yml
+
+  prepare:
+    name: Prepare (bump, tag, push)
+    needs: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      ref: ${{ steps.resolve.outputs.ref }}
+      version: ${{ steps.resolve.outputs.version }}
+      publish: ${{ steps.resolve.outputs.publish }}
+      skip: ${{ steps.resolve.outputs.skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          token: ${{ github.token }}
+          persist-credentials: true
+          fetch-depth: 0
+
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+
+      - name: Calculate Next SemVer
+        id: semver
+        uses: ietf-tools/semver-action@46feaa27e7375da0e3d602721e9fb9573598b880 # v1
+        with:
+          token: ${{ github.token }}
+          fallbackTag: v0.0.0
+          noNewCommitBehavior: silent
+          noVersionBumpBehavior: patch
+
+      - name: Bump, tag, and push
+        id: resolve
+        uses: Delnegend/actions/resolve-release@main  # nosemgrep
+        with:
+          ref: ${{ inputs.ref }}
+          dry-run: ${{ inputs.dry-run }}
+          gate-sha: ${{ github.sha }}
+          semver-bump: ${{ steps.semver.outputs.bump }}
+          semver-current: ${{ steps.semver.outputs.current }}
+          semver-next: ${{ steps.semver.outputs.next }}
+          semver-next-strict: ${{ steps.semver.outputs.nextStrict }}
+
+  build:
+    name: Build Linux x86_64 binary
+    needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+
+      - name: Install musl linker
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends musl-tools
+
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          targets: x86_64-unknown-linux-musl
+
+      - name: Build executable
+        shell: bash
+        run: cargo build --release --locked --target x86_64-unknown-linux-musl
+
+      - name: Package executable
+        uses: Delnegend/actions/package-artifact@main  # nosemgrep
+        with:
+          name: {{NAME}}
+          version: ${{ needs.prepare.outputs.version }}
+          target: x86_64-unknown-linux-musl
+          source: target/x86_64-unknown-linux-musl/release/{{NAME}}
+          extra: LICENSE-MIT LICENSE-APACHE
+
+  publish:
+    name: Publish Consolidated Release
+    needs: [prepare, build]
+    if: needs.prepare.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish Consolidated Release
+        uses: Delnegend/actions/publish-release@main  # nosemgrep
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          publish: ${{ needs.prepare.outputs.publish }}
+          download: "true"
+"#;
+
+#[must_use]
+pub fn workflow_release(name: &str) -> String {
+    WORKFLOW_RELEASE_TEMPLATE.replace("{{NAME}}", name)
+}
+
+#[must_use]
+pub fn readme_yml(name: &str, repo: &str) -> String {
+    format!(
+        r#"$schema: "https://raw.githubusercontent.com/Delnegend/stencil/main/README.schema.json"
+
+name: {name}
+repo: {repo}
+tagline: "Rust CLI application built with Delnegend defaults."
+
+badges:
+  ci: true
+  release: true
+  license: true
+
+quick_start: |
+  ```bash
+  # 1. Install
+  brew install Delnegend/tap/{name}
+
+  # 2. Run
+  {name}
+  ```
+
+highlights:
+  - "**Static binary**: Compiled with thin LTO and stripped symbols for fast startup."
+  - "**Strict quality gates**: Enforces pedantic and nursery Clippy lints with zero panics."
+  - "**Supply-chain quarantine**: Enforces a 14-day minimum publish age on crate updates."
+
+documentation:
+  architecture: "Module layout and core design invariants."
+  development: "Prerequisites, local verification with just check, and release flow."
+  deployment: "Installation via Homebrew tap and prebuilt release archives."
+
+license:
+  type:
+    - MIT
+    - APACHE-2.0
+  holder: "Delnegend"
+"#
+    )
+}
+
+#[must_use]
+pub fn docs_architecture(name: &str, workspace: bool) -> String {
+    let layout = if workspace {
+        format!("- `crates/{name}/src/main.rs`: Primary binary crate entrypoint.")
+    } else {
+        "- `src/main.rs`: Primary binary entrypoint.".to_string()
+    };
+    format!(
+        r"# Architecture
+
+`{name}` is a Rust application organized around strict compile-time safety checks.
+
+## Layout
+
+{layout}
+- `clippy.toml` and `.cargo/config.toml`: Shared lint exceptions for tests and 14-day crate quarantine settings.
+- `.justfile`: Local verification and version management recipes.
+"
+    )
+}
+
+#[must_use]
+pub fn docs_development(name: &str) -> String {
+    format!(
+        r"# Development
+
+## Prerequisites
+
+- Rust 1.100+ (with `clippy` and `rustfmt`)
+- `just` command runner
+- `stencil` CLI for regenerating `README.md` and syncing shared configs
+
+## Local Workflow
+
+Run formatting, Clippy, tests, and build checks:
+
+```bash
+just check
+```
+
+Sync managed documentation and configuration files for `{name}`:
+
+```bash
+stencil sync
+stencil check
+```
+
+## Releases
+
+Releases are driven by [Delnegend/actions](https://github.com/Delnegend/actions) via `.github/workflows/release.yml` using the `just version get|set` contract.
+"
+    )
+}
+
+#[must_use]
+pub fn docs_deployment(name: &str, repo: &str) -> String {
+    format!(
+        r#"# Deployment
+
+## Homebrew (Linux & macOS)
+
+```bash
+brew tap Delnegend/tap
+brew install {name}
+```
+
+## Prebuilt Release Binary
+
+Download the latest archive from [GitHub Releases](https://github.com/{repo}/releases/latest):
+
+```bash
+URL=$(curl -fsSL https://api.github.com/repos/{repo}/releases/latest | grep -o 'https://[^"]*x86_64-unknown-linux-musl\.tar\.xz' | head -n1)
+curl -fsSL -o {name}.tar.xz "$URL" && tar -xJf {name}.tar.xz --strip-components=1
+```
+"#
+    )
+}

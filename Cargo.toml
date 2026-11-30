@@ -1,0 +1,39 @@
+[package]
+name = "stencil"
+version = "0.1.4"
+edition = "2024"
+description = "Opinionated CLI and GitHub Action for repo facades, Rust/Bun config sync, policy checks, and Rust scaffolding."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/Delnegend/stencil"
+
+[dependencies]
+clap = { version = "4.6", features = ["derive"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+serde-saphyr = { version = "2", default-features = false, features = ["deserialize"] }
+toml_edit = "0.25"
+
+[dev-dependencies]
+tempfile = "3.27"
+
+[lints.clippy]
+pedantic = { level = "deny", priority = -1 }
+nursery = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "deny"
+unreachable = "deny"
+unimplemented = "deny"
+unchecked_time_subtraction = "deny"
+todo = "deny"
+string_slice = "deny"
+panic_in_result_fn = "deny"
+panic = "deny"
+exit = "deny"
+as_conversions = "deny"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

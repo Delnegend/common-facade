@@ -1,3 +1,2 @@
-common-facade
-common-facade.exe
-dist/
+/target
+/dist

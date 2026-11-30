@@ -1,38 +1,23 @@
-# Common Facade - dev workflows
+@default:
+    just --list
 
-# Verify formatting, vet, modernization, and tests (CI gate: `Check (just check)`)
 check:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    [ -z "$(gofmt -l .)" ]
-    go vet ./...
-    go fix -diff ./...
-    go test ./...
+    cargo fmt --check
+    cargo clippy --locked --all-targets --all-features -- -D warnings
+    cargo test --locked --all-targets --all-features
+    cargo build --locked
 
-# Cross-compile the Linux release target (mirrors release.yml)
-build:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    mkdir -p dist/linux-amd64 && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o dist/linux-amd64/common-facade .
-
-# Language-agnostic version contract for Delnegend/actions/resolve-release.
 version action ver="":
     #!/usr/bin/env bash
     set -euo pipefail
     case "{{action}}" in
       get)
-        cat VERSION
+        python3 -c "import tomllib; print(tomllib.load(open('Cargo.toml', 'rb'))['package']['version'])"
         ;;
-      set|bump)
+      set)
         [ -n "{{ver}}" ] || { echo "usage: just version set X.Y.Z" >&2; exit 1; }
-        NEW="{{ver}}"
-        OLD="$(cat VERSION 2>/dev/null || true)"
-        if [ "$NEW" = "$OLD" ]; then
-          echo "error: set $NEW is a no-op (VERSION unchanged)" >&2
-          exit 1
-        fi
-        printf '%s\n' "$NEW" > VERSION
-        git diff -- VERSION
+        sed -i -E '0,/^version = ".*"/s//version = "{{ver}}"/' Cargo.toml
+        cargo check --quiet
         ;;
       *) echo "usage: just version get|set X.Y.Z" >&2; exit 1 ;;
     esac
