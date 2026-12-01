@@ -1,5 +1,8 @@
+//! Templates for generated Rust projects and their supporting files.
+
 use crate::policy::rust::{DEFAULT_CARGO_CONFIG_TOML, DEFAULT_CLIPPY_TOML};
 
+/// Generates the initial lockfile for a project without dependencies.
 #[must_use]
 pub fn cargo_lock(name: &str) -> String {
     format!(
@@ -7,6 +10,7 @@ pub fn cargo_lock(name: &str) -> String {
     )
 }
 
+/// Generates the manifest for a standalone Rust crate.
 #[must_use]
 pub fn crate_cargo_toml(name: &str, repo: &str) -> String {
     format!(
@@ -19,9 +23,13 @@ repository = "https://github.com/{repo}"
 
 [dependencies]
 
+[lints.rust]
+missing_docs = "deny"
+
 [lints.clippy]
 pedantic = {{ level = "deny", priority = -1 }}
 nursery = {{ level = "deny", priority = -1 }}
+missing_docs_in_private_items = "deny"
 unwrap_used = "deny"
 expect_used = "deny"
 indexing_slicing = "deny"
@@ -44,6 +52,7 @@ strip = true
     )
 }
 
+/// Generates the root manifest for a Rust workspace.
 #[must_use]
 pub fn workspace_root_cargo_toml(name: &str, repo: &str) -> String {
     format!(
@@ -57,9 +66,13 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/{repo}"
 
+[workspace.lints.rust]
+missing_docs = "deny"
+
 [workspace.lints.clippy]
 pedantic = {{ level = "deny", priority = -1 }}
 nursery = {{ level = "deny", priority = -1 }}
+missing_docs_in_private_items = "deny"
 unwrap_used = "deny"
 expect_used = "deny"
 indexing_slicing = "deny"
@@ -82,6 +95,7 @@ strip = true
     )
 }
 
+/// Generates a workspace member manifest inheriting workspace metadata and lints.
 #[must_use]
 pub fn workspace_member_cargo_toml(name: &str) -> String {
     format!(
@@ -100,26 +114,34 @@ workspace = true
     )
 }
 
-pub const MAIN_RS: &str = r#"fn main() {
+/// Source for the generated binary entry point.
+pub const MAIN_RS: &str = r#"//! A newly generated Rust application.
+
+/// Prints the initial greeting.
+fn main() {
     println!("Hello, world!");
 }
 "#;
 
+/// Ignore rules for generated build artifacts.
 pub const GITIGNORE: &str = "\
 /target
 /dist
 ";
 
+/// Returns the default Clippy configuration.
 #[must_use]
 pub const fn clippy_toml() -> &'static str {
     DEFAULT_CLIPPY_TOML
 }
 
+/// Returns the default Cargo configuration.
 #[must_use]
 pub const fn cargo_config_toml() -> &'static str {
     DEFAULT_CARGO_CONFIG_TOML
 }
 
+/// Generates task recipes for a standalone crate or workspace.
 #[must_use]
 pub fn justfile(workspace: bool) -> String {
     let scope = if workspace { " --workspace" } else { "" };
@@ -151,6 +173,7 @@ version action ver="":
     )
 }
 
+/// Continuous integration workflow for generated projects.
 pub const WORKFLOW_CI: &str = r"name: CI
 
 on:
@@ -189,6 +212,7 @@ jobs:
       contents: read
 ";
 
+/// Dependency update workflow for generated projects.
 pub const WORKFLOW_DEPS: &str = r"name: Dependency updates
 
 on:
@@ -212,6 +236,7 @@ jobs:
       cargo: true
 ";
 
+/// Workflow that automatically merges eligible dependency updates.
 pub const WORKFLOW_AUTO_MERGE: &str = r"name: Auto-merge dependencies
 
 on:
@@ -228,6 +253,7 @@ jobs:
     uses: Delnegend/actions/.github/workflows/reusable-auto-merge.yml@main  # nosemgrep
 ";
 
+/// Release workflow template with a placeholder for the project name.
 const WORKFLOW_RELEASE_TEMPLATE: &str = r#"name: Release / Build Artifacts
 
 on:
@@ -343,11 +369,13 @@ jobs:
           download: "true"
 "#;
 
+/// Generates the release workflow for the named project.
 #[must_use]
 pub fn workflow_release(name: &str) -> String {
     WORKFLOW_RELEASE_TEMPLATE.replace("{{NAME}}", name)
 }
 
+/// Generates the README facade configuration for the project.
 #[must_use]
 pub fn readme_yml(name: &str, repo: &str) -> String {
     format!(
@@ -390,6 +418,7 @@ license:
     )
 }
 
+/// Generates architecture documentation for the selected project layout.
 #[must_use]
 pub fn docs_architecture(name: &str, workspace: bool) -> String {
     let layout = if workspace {
@@ -411,6 +440,7 @@ pub fn docs_architecture(name: &str, workspace: bool) -> String {
     )
 }
 
+/// Generates development documentation for the project.
 #[must_use]
 pub fn docs_development(name: &str) -> String {
     format!(
@@ -444,6 +474,7 @@ Releases are driven by [Delnegend/actions](https://github.com/Delnegend/actions)
     )
 }
 
+/// Generates deployment documentation for the project and repository.
 #[must_use]
 pub fn docs_deployment(name: &str, repo: &str) -> String {
     format!(

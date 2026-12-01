@@ -1,3 +1,5 @@
+//! Checks and synchronizes Bun installation settings.
+
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -9,11 +11,13 @@ use crate::report::Reporter;
 /// Seven days in seconds.
 pub const BUN_MINIMUM_RELEASE_AGE: i64 = 604_800;
 
+/// Default Bun configuration with a two-week minimum release age.
 pub const DEFAULT_BUNFIG_TOML: &str = "\
 [install]
 minimumReleaseAge = 1209600
 ";
 
+/// Returns the tracked Bun lockfiles.
 fn bun_lockfiles(tracked: &TrackedFiles) -> Vec<&PathBuf> {
     tracked
         .files
@@ -25,6 +29,7 @@ fn bun_lockfiles(tracked: &TrackedFiles) -> Vec<&PathBuf> {
         .collect()
 }
 
+/// Reports missing or noncompliant Bun installation settings for tracked lockfiles.
 pub fn check_bun(tracked: &TrackedFiles, reporter: &mut Reporter) {
     for lockfile in bun_lockfiles(tracked) {
         let Some(dir) = lockfile.parent() else {
@@ -95,6 +100,7 @@ pub fn check_bun(tracked: &TrackedFiles, reporter: &mut Reporter) {
     }
 }
 
+/// Writes compliant Bun installation settings for tracked lockfiles.
 pub fn sync_bun(root: &Path, tracked: &TrackedFiles) -> Result<Vec<String>, String> {
     let mut written = Vec::new();
     for lockfile in bun_lockfiles(tracked) {

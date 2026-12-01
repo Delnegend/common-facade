@@ -1,8 +1,11 @@
+//! Checks that the README references repository documentation.
+
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use crate::report::Reporter;
 
+/// Reports Markdown files under `docs` that are not linked from the README.
 pub fn check_docs_references(root: &Path, reporter: &mut Reporter) {
     let docs_dir = root.join("docs");
     if !docs_dir.is_dir() {
@@ -48,6 +51,7 @@ pub fn check_docs_references(root: &Path, reporter: &mut Reporter) {
     }
 }
 
+/// Determines whether the README contains a link to a documentation path.
 fn has_link_to(readme: &str, path: &str) -> bool {
     readme.lines().any(|line| {
         line.match_indices("](").any(|(index, _)| {
@@ -81,6 +85,7 @@ fn has_link_to(readme: &str, path: &str) -> bool {
     })
 }
 
+/// Recursively collects Markdown files from a directory.
 fn collect_markdown(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     let entries = std::fs::read_dir(dir)
         .map_err(|err| format!("failed to read '{}': {err}", dir.display()))?;

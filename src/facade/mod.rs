@@ -1,4 +1,8 @@
+//! Generate and check README and license files from facade configuration.
+
+/// Facade configuration parsing and validation.
 pub mod config;
+/// README and license rendering.
 pub mod template;
 
 use std::collections::BTreeMap;
@@ -9,6 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::facade::config::Config;
 use crate::report::Reporter;
 
+/// Finds a facade configuration in a directory, preferring `README.yml`.
 #[must_use]
 pub fn find_facade_file(dir: &Path) -> Option<PathBuf> {
     let short_path = dir.join("README.yml");
@@ -22,6 +27,7 @@ pub fn find_facade_file(dir: &Path) -> Option<PathBuf> {
     None
 }
 
+/// Builds the expected README and license files for a configuration and year.
 #[must_use]
 pub fn files_to_generate(cfg: &Config, year: i32) -> BTreeMap<String, String> {
     let mut files = BTreeMap::new();
@@ -59,6 +65,7 @@ pub fn files_to_generate(cfg: &Config, year: i32) -> BTreeMap<String, String> {
     files
 }
 
+/// Synchronizes generated files beside the configuration and returns changed filenames.
 pub fn sync_facade_file(facade_file: &Path) -> Result<Vec<String>, String> {
     let data = std::fs::read_to_string(facade_file)
         .map_err(|err| format!("cannot read '{}': {err}", facade_file.display()))?;
@@ -103,7 +110,9 @@ pub fn sync_facade_file(facade_file: &Path) -> Result<Vec<String>, String> {
     Ok(written)
 }
 
+/// Writes generated content through a uniquely named temporary file.
 fn write_generated_file(dest: &Path, content: &[u8]) -> Result<(), String> {
+    /// Sequence used to avoid collisions between temporary filenames.
     static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
     let parent = dest
         .parent()
@@ -137,6 +146,7 @@ fn write_generated_file(dest: &Path, content: &[u8]) -> Result<(), String> {
     }
 }
 
+/// Checks the facade configuration and generated files in a directory.
 pub fn check_facade_dir(root: &Path, reporter: &mut Reporter) {
     let Some(facade_file) = find_facade_file(root) else {
         reporter.error(
@@ -149,6 +159,7 @@ pub fn check_facade_dir(root: &Path, reporter: &mut Reporter) {
     check_facade_file(&facade_file, reporter);
 }
 
+/// Reports configuration errors and missing or outdated generated files.
 pub fn check_facade_file(facade_file: &Path, reporter: &mut Reporter) {
     let data = match std::fs::read_to_string(facade_file) {
         Ok(d) => d,

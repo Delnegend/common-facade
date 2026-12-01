@@ -3,26 +3,35 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// Join a Git path represented by native Unix bytes to the repository root.
 #[cfg(unix)]
 fn bytes_to_path(root: &Path, bytes: &[u8]) -> PathBuf {
     use std::os::unix::ffi::OsStrExt;
     root.join(OsStr::from_bytes(bytes))
 }
 
+/// Join a Git path to the repository root using a lossy UTF-8 conversion.
 #[cfg(not(unix))]
 fn bytes_to_path(root: &Path, bytes: &[u8]) -> PathBuf {
     root.join(String::from_utf8_lossy(bytes).as_ref())
 }
 
+/// Files discovered in a repository and relevant metadata about them.
 #[derive(Debug, Default)]
 pub struct TrackedFiles {
+    /// Discovered file paths.
     pub files: BTreeSet<PathBuf>,
+    /// Discovered Cargo manifest paths.
     pub manifests: BTreeSet<PathBuf>,
+    /// Cargo manifests tracked as symbolic links.
     pub symlink_manifests: BTreeSet<PathBuf>,
+    /// Whether any Rust source files were discovered.
     pub has_rust_sources: bool,
+    /// Whether discovery used a Git repository.
     pub is_git_repo: bool,
 }
 
+/// Discover tracked files with Git, falling back to filesystem discovery outside a repository.
 pub fn discover_tracked(root: &Path) -> Result<TrackedFiles, String> {
     let output = Command::new("git")
         .arg("-C")
@@ -86,12 +95,14 @@ pub fn discover_tracked(root: &Path) -> Result<TrackedFiles, String> {
     Ok(tracked)
 }
 
+/// Discover repository files by walking the filesystem.
 fn discover_filesystem(root: &Path) -> Result<TrackedFiles, String> {
     let mut tracked = TrackedFiles::default();
     walk_dir(root, &mut tracked)?;
     Ok(tracked)
 }
 
+/// Recursively collect relevant files from a directory.
 fn walk_dir(dir: &Path, tracked: &mut TrackedFiles) -> Result<(), String> {
     let entries = std::fs::read_dir(dir)
         .map_err(|err| format!("failed to read directory '{}': {err}", dir.display()))?;

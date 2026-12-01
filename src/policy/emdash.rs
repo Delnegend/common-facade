@@ -1,8 +1,12 @@
+//! Rejects em dashes in tracked text files.
+
 use crate::git::TrackedFiles;
 use crate::report::Reporter;
 
+/// Unicode em dash character prohibited by the policy.
 const EM_DASH: char = '\u{2014}';
 
+/// Reports em dashes in tracked UTF-8 text files.
 pub fn check_emdash(tracked: &TrackedFiles, reporter: &mut Reporter) {
     for path in &tracked.files {
         let metadata = match std::fs::metadata(path) {

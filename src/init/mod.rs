@@ -1,3 +1,6 @@
+//! Rust project initialization and scaffold generation.
+
+/// Templates used to populate a new Rust project.
 pub mod templates;
 
 use std::path::Path;
@@ -5,6 +8,10 @@ use std::path::Path;
 use crate::cli::InitRustArgs;
 use crate::facade;
 
+/// Creates a Rust project scaffold from the supplied initialization arguments.
+///
+/// # Errors
+/// Returns an error if the arguments or destination are invalid, or a file cannot be written.
 pub fn init_rust(args: &InitRustArgs) -> Result<bool, String> {
     if let Some(name) = args.name.as_deref() {
         validate_name(name.trim())?;
@@ -42,6 +49,7 @@ pub fn init_rust(args: &InitRustArgs) -> Result<bool, String> {
     Ok(true)
 }
 
+/// Resolves and validates the explicit or directory-derived project name.
 fn resolve_name(explicit: Option<&str>, root: &Path) -> Result<String, String> {
     let name = match explicit {
         Some(name) => name.trim(),
@@ -54,6 +62,7 @@ fn resolve_name(explicit: Option<&str>, root: &Path) -> Result<String, String> {
     Ok(name.to_string())
 }
 
+/// Checks that a project name is valid and not reserved by Cargo or Rust.
 fn validate_name(name: &str) -> Result<(), String> {
     let mut chars = name.chars();
     let valid = chars
@@ -128,6 +137,7 @@ fn validate_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Resolves and validates the GitHub repository slug for the project.
 fn resolve_repo(explicit: Option<&str>, name: &str) -> Result<String, String> {
     let repo = explicit.map_or_else(
         || format!("Delnegend/{name}"),
@@ -157,6 +167,7 @@ fn resolve_repo(explicit: Option<&str>, name: &str) -> Result<String, String> {
     Ok(repo)
 }
 
+/// Builds the paths and contents of the requested Rust project scaffold.
 fn build_rust_files(name: &str, repo: &str, workspace: bool) -> Vec<(String, String)> {
     let mut files = Vec::new();
     if workspace {
@@ -225,6 +236,7 @@ fn build_rust_files(name: &str, repo: &str, workspace: bool) -> Vec<(String, Str
     files
 }
 
+/// Rejects unsafe destinations and existing files unless overwriting is enabled.
 fn check_destinations(root: &Path, files: &[(String, String)], force: bool) -> Result<(), String> {
     let mut existing = Vec::new();
     for rel in files.iter().map(|(rel, _)| rel.as_str()).chain([
@@ -271,6 +283,7 @@ fn check_destinations(root: &Path, files: &[(String, String)], force: bool) -> R
     }
 }
 
+/// Writes a generated file relative to the project root, creating its parent directories.
 fn write_relative(root: &Path, rel: &str, content: &str) -> Result<(), String> {
     let dest = root.join(rel);
     if let Some(parent) = dest.parent() {

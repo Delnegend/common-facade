@@ -12,7 +12,6 @@
     "badges",
     "quick_start",
     "highlights",
-    "documentation",
     "license"
   ],
   "properties": {
@@ -107,15 +106,33 @@
         "type": "string"
       }
     },
+    "sections": {
+      "type": "array",
+      "description": "Optional custom README sections, rendered in order after Highlights and before Documentation.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "content"],
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$",
+            "description": "Single-line section heading without Markdown heading markers."
+          },
+          "content": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S",
+            "description": "Markdown content displayed below the heading."
+          }
+        }
+      }
+    },
     "documentation": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "architecture",
-        "development",
-        "deployment"
-      ],
-      "description": "Required documentation links: architecture, development, and deployment (including configuration).",
+      "description": "Optional documentation links: architecture, development, and deployment (including configuration).",
       "properties": {
         "architecture": {
           "oneOf": [

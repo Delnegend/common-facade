@@ -1,3 +1,5 @@
+//! Checks and synchronizes Rust workspace and tooling configuration.
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -8,9 +10,11 @@ use toml_edit::{DocumentMut, InlineTable, Item, Table, Value};
 use crate::git::TrackedFiles;
 use crate::report::Reporter;
 
+/// Clippy lint groups that workspace manifests must deny.
 pub const CLIPPY_DENIED_GROUPS: [&str; 2] = ["pedantic", "nursery"];
 
-pub const CLIPPY_DENIED_LINTS: [&str; 13] = [
+/// Individual Clippy lints that workspace manifests must deny.
+pub const CLIPPY_DENIED_LINTS: [&str; 14] = [
     "unwrap_used",
     "expect_used",
     "indexing_slicing",
@@ -23,9 +27,11 @@ pub const CLIPPY_DENIED_LINTS: [&str; 13] = [
     "panic_in_result_fn",
     "panic",
     "exit",
+    "missing_docs_in_private_items",
     "as_conversions",
 ];
 
+/// Default Clippy configuration allowing selected operations in tests.
 pub const DEFAULT_CLIPPY_TOML: &str = "\
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
@@ -33,6 +39,7 @@ allow-panic-in-tests = true
 allow-indexing-slicing-in-tests = true
 ";
 
+/// Default Cargo registry and resolver release-age configuration.
 pub const DEFAULT_CARGO_CONFIG_TOML: &str = "\
 [registry]
 # Enforced by Cargo 1.100 and later; the update workflow checks support first.
@@ -42,6 +49,7 @@ global-min-publish-age = \"14 days\"
 incompatible-publish-age = \"deny\"
 ";
 
+/// Clippy configuration flags that permit selected operations in tests.
 const CLIPPY_TEST_FLAGS: [&str; 4] = [
     "allow-unwrap-in-tests",
     "allow-expect-in-tests",
@@ -49,24 +57,35 @@ const CLIPPY_TEST_FLAGS: [&str; 4] = [
     "allow-indexing-slicing-in-tests",
 ];
 
+/// Cargo metadata needed to identify workspace manifests.
 #[derive(Debug, Deserialize)]
 struct CargoMetadata {
+    /// Absolute path to the workspace root.
     workspace_root: String,
+    /// Package identifiers belonging to the workspace.
     workspace_members: Vec<String>,
+    /// Packages described by Cargo metadata.
     packages: Vec<CargoPackage>,
 }
 
+/// Package identity and manifest path from Cargo metadata.
 #[derive(Debug, Deserialize)]
 struct CargoPackage {
+    /// Cargo package identifier.
     id: String,
+    /// Absolute path to the package manifest.
     manifest_path: String,
 }
 
+/// A workspace root manifest and its member manifests.
 struct WorkspaceGroup {
+    /// Path to the workspace root manifest.
     root_manifest: PathBuf,
+    /// Paths to manifests belonging to the workspace.
     members: Vec<PathBuf>,
 }
 
+/// Reports Rust workspace and configuration policy violations.
 pub fn check_rust(root: &Path, tracked: &TrackedFiles, reporter: &mut Reporter) {
     for sym in &tracked.symlink_manifests {
         reporter.error(
@@ -116,6 +135,7 @@ pub fn check_rust(root: &Path, tracked: &TrackedFiles, reporter: &mut Reporter) 
     }
 }
 
+/// Synchronizes Rust workspace manifests and tooling configuration.
 pub fn sync_rust(root: &Path, tracked: &TrackedFiles) -> Result<Vec<String>, String> {
     if tracked.manifests.is_empty() {
         return Ok(Vec::new());
@@ -162,6 +182,7 @@ pub fn sync_rust(root: &Path, tracked: &TrackedFiles) -> Result<Vec<String>, Str
     Ok(written)
 }
 
+/// Reports violations in the root Clippy configuration.
 fn check_clippy_toml(root: &Path, tracked: &TrackedFiles, reporter: &mut Reporter) {
     let path = root.join("clippy.toml");
     if let Err(err) = reject_symlinks(root, &path) {
@@ -210,6 +231,7 @@ fn check_clippy_toml(root: &Path, tracked: &TrackedFiles, reporter: &mut Reporte
     }
 }
 
+/// Returns whether a Cargo publish-age value meets the required minimum.
 fn cargo_age_is_valid(value: &str) -> bool {
     let mut parts = value.split_whitespace();
     let (Some(amount), Some(unit), None) = (parts.next(), parts.next(), parts.next()) else {
@@ -234,6 +256,7 @@ fn cargo_age_is_valid(value: &str) -> bool {
     amount.saturating_mul(seconds) >= 604_800
 }
 
+/// Reports violations in the root Cargo configuration.
 fn check_cargo_config_toml(root: &Path, tracked: &TrackedFiles, reporter: &mut Reporter) {
     let path = root.join(".cargo/config.toml");
     if let Err(err) = reject_symlinks(root, &path) {
@@ -286,6 +309,7 @@ fn check_cargo_config_toml(root: &Path, tracked: &TrackedFiles, reporter: &mut R
     );
 }
 
+/// Checks a string value in a named TOML section.
 fn check_nested_str(
     doc: &DocumentMut,
     path: &Path,
@@ -311,6 +335,7 @@ fn check_nested_str(
     }
 }
 
+/// Writes the required Clippy configuration, preserving other settings.
 fn sync_clippy_toml(root: &Path) -> Result<bool, String> {
     let path = root.join("clippy.toml");
     reject_symlinks(root, &path)?;
@@ -343,6 +368,7 @@ fn sync_clippy_toml(root: &Path) -> Result<bool, String> {
     Ok(false)
 }
 
+/// Writes the required Cargo configuration, preserving other settings.
 fn sync_cargo_config_toml(root: &Path) -> Result<bool, String> {
     let path = root.join(".cargo/config.toml");
     reject_symlinks(root, &path)?;
@@ -390,6 +416,7 @@ fn sync_cargo_config_toml(root: &Path) -> Result<bool, String> {
     Ok(false)
 }
 
+/// Loads Cargo metadata for a manifest and reports failures.
 fn load_cargo_metadata(
     manifest_path: &Path,
     temp_home: Option<&Path>,
@@ -446,6 +473,7 @@ fn load_cargo_metadata(
     }
 }
 
+/// Resolves tracked manifests into Cargo workspace groups.
 fn resolve_workspaces(
     root: &Path,
     tracked: &TrackedFiles,
@@ -546,6 +574,7 @@ fn resolve_workspaces(
     groups
 }
 
+/// Creates an isolated temporary Cargo home for metadata queries.
 fn create_temp_cargo_home() -> Result<PathBuf, std::io::Error> {
     let pid = std::process::id();
     let nanos = std::time::SystemTime::now()
@@ -556,6 +585,7 @@ fn create_temp_cargo_home() -> Result<PathBuf, std::io::Error> {
     Ok(dir)
 }
 
+/// Checks a workspace's manifests and inherited lint configuration.
 fn check_workspace(
     ws: &WorkspaceGroup,
     parsed: &BTreeMap<PathBuf, DocumentMut>,
@@ -577,7 +607,7 @@ fn check_workspace(
             .and_then(Item::as_bool)
             == Some(true);
 
-        let (lint_path, prefix, clippy_item) = if inherits_workspace {
+        let (lint_path, prefix, clippy_item, rust_item) = if inherits_workspace {
             if let Some(tbl) = lints_item.and_then(Item::as_table_like)
                 && tbl.len() != 1
             {
@@ -587,20 +617,33 @@ fn check_workspace(
                     "lints.workspace: inherited lints conflict with local lint entries",
                 );
             }
-            let ws_clippy = root_doc
-                .get("workspace")
-                .and_then(|w| w.get("lints"))
-                .and_then(|l| l.get("clippy"));
-            (&ws.root_manifest, "workspace.lints.clippy", ws_clippy)
+            let ws_lints = root_doc.get("workspace").and_then(|w| w.get("lints"));
+            (
+                &ws.root_manifest,
+                "workspace.lints",
+                ws_lints.and_then(|l| l.get("clippy")),
+                ws_lints.and_then(|l| l.get("rust")),
+            )
         } else {
-            let local_clippy = lints_item.and_then(|l| l.get("clippy"));
-            (member, "lints.clippy", local_clippy)
+            (
+                member,
+                "lints",
+                lints_item.and_then(|l| l.get("clippy")),
+                lints_item.and_then(|l| l.get("rust")),
+            )
         };
 
-        check_clippy_lints(lint_path, prefix, clippy_item, reporter);
+        check_clippy_lints(
+            lint_path,
+            &format!("{prefix}.clippy"),
+            clippy_item,
+            reporter,
+        );
+        check_missing_docs(lint_path, prefix, rust_item, reporter);
     }
 }
 
+/// Checks the workspace root's release profile settings.
 fn check_release_profile(root_manifest: &Path, doc: &DocumentMut, reporter: &mut Reporter) {
     let release = doc.get("profile").and_then(|p| p.get("release"));
 
@@ -659,6 +702,7 @@ fn check_release_profile(root_manifest: &Path, doc: &DocumentMut, reporter: &mut
     }
 }
 
+/// Extracts a lint level and priority from a TOML lint specification.
 fn parse_lint_spec(item: &Item) -> Option<(&str, i64)> {
     if let Some(level) = item.as_str() {
         return Some((level, 0));
@@ -676,6 +720,7 @@ fn parse_lint_spec(item: &Item) -> Option<(&str, i64)> {
     Some((level?, priority))
 }
 
+/// Reports missing or incorrectly configured required Clippy lints.
 fn check_clippy_lints(
     lint_path: &Path,
     prefix: &str,
@@ -749,6 +794,33 @@ fn check_clippy_lints(
     }
 }
 
+/// Reports an absent or insufficient Rust missing-docs lint.
+fn check_missing_docs(
+    lint_path: &Path,
+    prefix: &str,
+    rust_item: Option<&Item>,
+    reporter: &mut Reporter,
+) {
+    let item = rust_item
+        .and_then(Item::as_table_like)
+        .and_then(|table| table.get("missing_docs"));
+    if !item
+        .and_then(parse_lint_spec)
+        .is_some_and(|(level, _)| level == "deny" || level == "forbid")
+    {
+        let actual = item.map_or_else(
+            || "<missing>".to_string(),
+            |value| value.to_string().trim().to_string(),
+        );
+        reporter.error(
+            "config-policy",
+            Some(lint_path),
+            &format!("{prefix}.rust.missing_docs: actual {actual}; expected deny or forbid"),
+        );
+    }
+}
+
+/// Updates workspace manifests with required Rust policy settings.
 fn sync_workspace(
     ws: &WorkspaceGroup,
     parsed: &mut BTreeMap<PathBuf, DocumentMut>,
@@ -766,6 +838,8 @@ fn sync_workspace(
             let lints_tbl = ensure_implicit_table(ws_tbl, "lints")?;
             let clippy_tbl = ensure_table(lints_tbl, "clippy")?;
             patch_clippy_lints(clippy_tbl);
+            let rust_tbl = ensure_table(lints_tbl, "rust")?;
+            patch_missing_docs(rust_tbl);
         }
         let after = root_doc.to_string();
         if after != before {
@@ -815,6 +889,8 @@ fn sync_workspace(
             }
             let clippy_tbl = ensure_table(lints_tbl, "clippy")?;
             patch_clippy_lints(clippy_tbl);
+            let rust_tbl = ensure_table(lints_tbl, "rust")?;
+            patch_missing_docs(rust_tbl);
         }
 
         let after = member_doc.to_string();
@@ -830,6 +906,7 @@ fn sync_workspace(
     Ok(changed_files)
 }
 
+/// Updates the release profile with required settings.
 fn patch_release_profile(doc: &mut DocumentMut) -> Result<(), String> {
     let profile_tbl = ensure_implicit_table(doc.as_table_mut(), "profile")?;
     let release_tbl = ensure_table(profile_tbl, "release")?;
@@ -853,6 +930,7 @@ fn patch_release_profile(doc: &mut DocumentMut) -> Result<(), String> {
     Ok(())
 }
 
+/// Updates the Clippy lint table with required lint levels and priorities.
 fn patch_clippy_lints(clippy_tbl: &mut Table) {
     let mut max_group_prio: i64 = i64::MIN;
     for key in CLIPPY_DENIED_GROUPS {
@@ -896,6 +974,22 @@ fn patch_clippy_lints(clippy_tbl: &mut Table) {
     }
 }
 
+/// Denies missing public documentation while retaining valid lint priorities.
+fn patch_missing_docs(rust_tbl: &mut Table) {
+    let spec = rust_tbl.get("missing_docs").and_then(parse_lint_spec);
+    if !spec.is_some_and(|(level, _)| level == "deny" || level == "forbid") {
+        if let Some((_, priority)) = spec.filter(|(_, priority)| *priority != 0) {
+            let mut inline = InlineTable::new();
+            inline.insert("level", Value::from("deny"));
+            inline.insert("priority", Value::from(priority));
+            rust_tbl.insert("missing_docs", Item::Value(Value::InlineTable(inline)));
+        } else {
+            rust_tbl.insert("missing_docs", toml_edit::value("deny"));
+        }
+    }
+}
+
+/// Returns a named table, creating it when absent.
 fn ensure_table<'a>(parent: &'a mut Table, key: &str) -> Result<&'a mut Table, String> {
     if !parent.contains_key(key) {
         parent.insert(key, Item::Table(Table::new()));
@@ -918,6 +1012,7 @@ fn ensure_table<'a>(parent: &'a mut Table, key: &str) -> Result<&'a mut Table, S
         .ok_or_else(|| format!("{key}: expected a table; cannot preserve existing value"))
 }
 
+/// Returns a named implicit table, creating it when absent.
 fn ensure_implicit_table<'a>(parent: &'a mut Table, key: &str) -> Result<&'a mut Table, String> {
     if !parent.contains_key(key) {
         let mut table = Table::new();
@@ -927,6 +1022,7 @@ fn ensure_implicit_table<'a>(parent: &'a mut Table, key: &str) -> Result<&'a mut
     ensure_table(parent, key)
 }
 
+/// Finds configuration files that conflict with managed root configuration.
 // Reject conflicting configuration rather than deleting user-owned files or pretending
 // the managed root configuration is the one Cargo or Clippy will use.
 fn config_conflicts(root: &Path, tracked: &TrackedFiles) -> Vec<PathBuf> {
@@ -992,6 +1088,7 @@ fn config_conflicts(root: &Path, tracked: &TrackedFiles) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Rejects symbolic links along a managed configuration path.
 fn reject_symlinks(root: &Path, path: &Path) -> Result<(), String> {
     let relative = path
         .strip_prefix(root)
@@ -1014,6 +1111,7 @@ fn reject_symlinks(root: &Path, path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Validates managed configuration paths before writing them.
 fn validate_config_paths(root: &Path, tracked: &TrackedFiles) -> Result<(), String> {
     reject_symlinks(root, &root.join("clippy.toml"))?;
     reject_symlinks(root, &root.join(".cargo/config.toml"))?;
@@ -1026,12 +1124,14 @@ fn validate_config_paths(root: &Path, tracked: &TrackedFiles) -> Result<(), Stri
     Ok(())
 }
 
+/// Reports configuration files that conflict with managed root configuration.
 fn check_config_conflicts(root: &Path, tracked: &TrackedFiles, reporter: &mut Reporter) {
     for path in config_conflicts(root, tracked) {
         reporter.error("config-policy", Some(&path), "conflicting Cargo or Clippy configuration may override managed policy; resolve it manually");
     }
 }
 
+/// Reads and parses a TOML document from disk.
 fn read_toml_doc(path: &Path) -> Result<DocumentMut, String> {
     let content = std::fs::read_to_string(path).map_err(|err| err.to_string())?;
     content

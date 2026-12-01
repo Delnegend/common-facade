@@ -3,13 +3,17 @@ use std::path::Path;
 
 use crate::cli::OutputFormat;
 
+/// Concrete output format used to report check results.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResolvedFormat {
+    /// Human-readable terminal output.
     Human,
+    /// GitHub Actions workflow annotations.
     Github,
 }
 
 impl ResolvedFormat {
+    /// Resolve automatic format selection using the execution environment.
     #[must_use]
     pub fn resolve(format: OutputFormat) -> Self {
         match format {
@@ -26,14 +30,19 @@ impl ResolvedFormat {
     }
 }
 
+/// Emits check findings and counts errors.
 #[derive(Debug)]
 pub struct Reporter {
+    /// Root used to render paths relative to the repository.
     root: std::path::PathBuf,
+    /// Output format for findings.
     format: ResolvedFormat,
+    /// Number of errors reported so far.
     errors: usize,
 }
 
 impl Reporter {
+    /// Create a reporter for the given repository root and format.
     #[must_use]
     pub fn new(root: &Path, format: ResolvedFormat) -> Self {
         Self {
@@ -43,6 +52,7 @@ impl Reporter {
         }
     }
 
+    /// Report an error for a check, optionally associated with a path.
     pub fn error(&mut self, check: &str, path: Option<&Path>, message: &str) {
         self.errors = self.errors.saturating_add(1);
         match self.format {
@@ -69,6 +79,7 @@ impl Reporter {
         }
     }
 
+    /// Report a notice for a check, optionally associated with a path.
     pub fn notice(&self, check: &str, path: Option<&Path>, message: &str) {
         match self.format {
             ResolvedFormat::Github => {
@@ -94,11 +105,13 @@ impl Reporter {
         }
     }
 
+    /// Return the number of errors reported.
     #[must_use]
     pub const fn error_count(&self) -> usize {
         self.errors
     }
 
+    /// Render a path relative to the root using forward slashes.
     fn relative_posix(&self, path: &Path) -> String {
         let workspace = if self.format == ResolvedFormat::Github {
             env::var_os("GITHUB_WORKSPACE")
@@ -117,6 +130,7 @@ impl Reporter {
     }
 }
 
+/// Escape a GitHub Actions command value or property value.
 fn escape_gh(value: &str, property_value: bool) -> String {
     let mut out = value
         .replace('%', "%25")

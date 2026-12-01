@@ -10,6 +10,7 @@
    - **Bun (`bun.rs`)**: Enforces `bunfig.toml` `[install].minimumReleaseAge >= 604800` beside every tracked `bun.lock` or `bun.lockb`. The sync default is 1209600 seconds (14 days).
    - **Docs references (`docs.rs`)**: Ensures every `docs/**/*.md` file is linked from `README.md`.
    - **Em dashes (`emdash.rs`)**: Rejects `U+2014` in tracked text files.
+   - **YAML filenames (`yaml.rs`)**: Checks for `.yaml` files; sync renames them to `.yml` without overwriting existing files. References to the old name are not updated. Stage the rename in Git before checking again.
 3. **Scaffolder (`src/init/`)**: `stencil init rust [--workspace]` writes a Day-0 Rust repository (`Cargo.toml`, `clippy.toml`, `.cargo/config.toml`, `.justfile`, `.github/workflows/`, `README.yml`, and `docs/`) and generates `README.md` and `LICENSE*`.
 
 ## Module Structure

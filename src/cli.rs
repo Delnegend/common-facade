@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
+/// Top-level command-line arguments.
 #[derive(Debug, Parser)]
 #[command(
     name = "stencil",
@@ -9,6 +10,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
     about = "Opinionated CLI for repo facades, Rust/Bun config sync, policy checks, and Rust scaffolding."
 )]
 pub struct Cli {
+    /// Optional command to execute; absence selects synchronization.
     #[command(subcommand)]
     pub command: Option<Command>,
 
@@ -17,6 +19,7 @@ pub struct Cli {
     pub path: Option<PathBuf>,
 }
 
+/// Available top-level operations.
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Generate and sync managed files (README.md, LICENSE*, clippy.toml, .cargo/config.toml, Cargo.toml, bunfig.toml).
@@ -29,6 +32,7 @@ pub enum Command {
     Init(InitArgs),
 }
 
+/// Arguments for synchronizing managed files.
 #[derive(Debug, Args)]
 pub struct SyncArgs {
     /// Target repository directory or README.yml path.
@@ -36,13 +40,14 @@ pub struct SyncArgs {
     pub path: PathBuf,
 }
 
+/// Arguments for checking repository standards.
 #[derive(Debug, Args)]
 pub struct CheckArgs {
     /// Target repository directory or README.yml path.
     #[arg(default_value = ".")]
     pub path: PathBuf,
 
-    /// Checks to skip (repeatable or comma/space-separated): facade, config-policy, docs-references, emdash.
+    /// Checks to skip (repeatable or comma/space-separated): facade, config-policy, docs-references, emdash, yaml-extension.
     #[arg(long = "skip", value_name = "CHECK")]
     pub skip: Vec<String>,
 
@@ -51,25 +56,33 @@ pub struct CheckArgs {
     pub format: OutputFormat,
 }
 
+/// Requested output format for check results.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum OutputFormat {
+    /// Choose a format based on the execution environment.
     Auto,
+    /// Emit human-readable output.
     Human,
+    /// Emit GitHub Actions annotations.
     Github,
 }
 
+/// Arguments for selecting a project scaffold.
 #[derive(Debug, Args)]
 pub struct InitArgs {
+    /// Type of project to initialize.
     #[command(subcommand)]
     pub kind: InitKind,
 }
 
+/// Supported project scaffold types.
 #[derive(Debug, Subcommand)]
 pub enum InitKind {
     /// Scaffold a new Rust repository wired to Delnegend/actions and stencil policies.
     Rust(InitRustArgs),
 }
 
+/// Options for initializing a Rust project.
 #[derive(Debug, Args)]
 pub struct InitRustArgs {
     /// Target directory to scaffold into.

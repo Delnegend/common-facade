@@ -1,12 +1,16 @@
+//! End-to-end coverage of stencil synchronization, policy checks, and initialization.
+
 use std::path::Path;
 use std::process::{Command, Output};
 
 use tempfile::TempDir;
 
+/// Returns the path to the compiled stencil binary.
 fn stencil_bin() -> &'static str {
     env!("CARGO_BIN_EXE_stencil")
 }
 
+/// Runs stencil in a repository and captures its output.
 fn run_stencil(root: &Path, args: &[&str]) -> Output {
     Command::new(stencil_bin())
         .current_dir(root)
@@ -16,6 +20,7 @@ fn run_stencil(root: &Path, args: &[&str]) -> Output {
         .expect("failed to execute stencil")
 }
 
+/// Runs a Git command in the test repository.
 fn git(root: &Path, args: &[&str]) {
     let out = Command::new("git")
         .arg("-C")
@@ -31,6 +36,7 @@ fn git(root: &Path, args: &[&str]) {
     );
 }
 
+/// Writes a file relative to the test repository, creating parent directories.
 fn write_file(root: &Path, rel: &str, content: &str) {
     let dest = root.join(rel);
     if let Some(parent) = dest.parent() {
@@ -39,6 +45,7 @@ fn write_file(root: &Path, rel: &str, content: &str) {
     std::fs::write(dest, content).unwrap();
 }
 
+/// Returns a sample facade configuration for test repositories.
 fn sample_readme_yml() -> &'static str {
     r#"$schema: "https://raw.githubusercontent.com/Delnegend/stencil/main/README.schema.json"
 
@@ -72,12 +79,199 @@ license:
 "#
 }
 
+/// Creates an initialized temporary Git repository.
 fn setup_git_repo() -> TempDir {
     let tmp = TempDir::new().unwrap();
     git(tmp.path(), &["init", "-q"]);
     tmp
 }
+/// Rejects tracked `.yaml` filenames and permits skipping the extension check.
+#[test]
+fn yaml_extension_policy() {
+    let tmp = setup_git_repo();
+    write_file(tmp.path(), "nested/config.yaml", "value: true\n");
+    write_file(tmp.path(), "nested/allowed.yml", "value: true\n");
+    write_file(tmp.path(), "untracked.yaml", "value: true\n");
+    git(tmp.path(), &["add", "nested"]);
 
+    let check = run_stencil(tmp.path(), &["check", "--skip", "facade"]);
+    assert!(!check.status.success());
+    let stderr = String::from_utf8_lossy(&check.stderr);
+    assert!(stderr.contains("nested/config.yaml"));
+    assert!(stderr.contains(".yml"));
+    assert!(!stderr.contains("untracked.yaml"));
+    assert!(!stderr.contains("nested/allowed.yml"));
+
+    let skipped = run_stencil(tmp.path(), &["check", "--skip", "facade,yaml-extension"]);
+    assert!(skipped.status.success());
+
+    let explicit = run_stencil(
+        tmp.path(),
+        &["check", "nested/config.yaml", "--skip", "facade"],
+    );
+    assert!(!explicit.status.success());
+    assert!(String::from_utf8_lossy(&explicit.stderr).contains(".yml"));
+    let skipped_explicit = run_stencil(
+        tmp.path(),
+        &[
+            "check",
+            "nested/config.yaml",
+            "--skip",
+            "facade,yaml-extension",
+        ],
+    );
+    assert!(skipped_explicit.status.success());
+}
+
+/// Renames tracked YAML files and refuses to overwrite existing destinations.
+#[test]
+fn sync_yaml_extensions() {
+    let tmp = setup_git_repo();
+    write_file(tmp.path(), "README.yaml", sample_readme_yml());
+    write_file(tmp.path(), "nested/config.yaml", "keep: value\n");
+    write_file(tmp.path(), "untracked.yaml", "untouched: true\n");
+    git(tmp.path(), &["add", "README.yaml", "nested/config.yaml"]);
+
+    let sync = run_stencil(tmp.path(), &["sync"]);
+    assert!(
+        sync.status.success(),
+        "{}",
+        String::from_utf8_lossy(&sync.stderr)
+    );
+    assert!(!tmp.path().join("README.yaml").exists());
+    assert!(tmp.path().join("README.yml").is_file());
+    assert_eq!(
+        std::fs::read_to_string(tmp.path().join("nested/config.yml")).unwrap(),
+        "keep: value\n"
+    );
+    assert!(!tmp.path().join("nested/config.yaml").exists());
+    assert!(tmp.path().join("untracked.yaml").exists());
+    git(
+        tmp.path(),
+        &[
+            "add",
+            "-A",
+            "README.yaml",
+            "README.yml",
+            "nested/config.yaml",
+            "nested/config.yml",
+        ],
+    );
+    let check = run_stencil(tmp.path(), &["check"]);
+    assert!(
+        check.status.success(),
+        "{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+
+    let conflict = setup_git_repo();
+    write_file(conflict.path(), "a.yaml", "original");
+    write_file(conflict.path(), "a.yml", "do not overwrite");
+    git(conflict.path(), &["add", "-A"]);
+    let out = run_stencil(conflict.path(), &["sync"]);
+    assert!(!out.status.success());
+    assert_eq!(
+        std::fs::read_to_string(conflict.path().join("a.yaml")).unwrap(),
+        "original"
+    );
+    assert_eq!(
+        std::fs::read_to_string(conflict.path().join("a.yml")).unwrap(),
+        "do not overwrite"
+    );
+}
+
+/// Synchronizes an explicitly supplied YAML facade under its new filename.
+#[test]
+fn sync_explicit_yaml_facade() {
+    let tmp = setup_git_repo();
+    write_file(tmp.path(), "README.yaml", sample_readme_yml());
+    let out = run_stencil(tmp.path(), &["sync", "README.yaml"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(tmp.path().join("README.yml").is_file());
+    assert!(!tmp.path().join("README.yaml").exists());
+    assert!(tmp.path().join("README.md").is_file());
+}
+
+/// Renders custom Markdown sections in order and rejects incomplete entries.
+#[test]
+fn facade_custom_sections() {
+    let tmp = setup_git_repo();
+    let sections = "sections:\n  - title: Configuration\n    content: |\n      Use **settings**.\n\n      ```toml\n      enabled = true\n      ```\n  - title: Troubleshooting\n    content: Check the logs.\n\n";
+    write_file(
+        tmp.path(),
+        "README.yml",
+        &sample_readme_yml().replace("documentation:\n", &format!("{sections}documentation:\n")),
+    );
+    let sync = run_stencil(tmp.path(), &["sync"]);
+    assert!(
+        sync.status.success(),
+        "{}",
+        String::from_utf8_lossy(&sync.stderr)
+    );
+    let readme = std::fs::read_to_string(tmp.path().join("README.md")).unwrap();
+    assert!(readme.contains("## Configuration\n\nUse **settings**.\n\n```toml\nenabled = true\n```\n\n## Troubleshooting\n\nCheck the logs.\n\n## Documentation"));
+    git(tmp.path(), &["add", "-A"]);
+    assert!(run_stencil(tmp.path(), &["check"]).status.success());
+
+    for invalid in [
+        "  - title: ''\n    content: text\n",
+        "  - title: Example\n",
+        "  - title: Example\n    content: ' '\n",
+    ] {
+        let config = sample_readme_yml().replace(
+            "documentation:\n",
+            &format!("sections:\n{invalid}\ndocumentation:\n"),
+        );
+        write_file(tmp.path(), "README.yml", &config);
+        assert!(!run_stencil(tmp.path(), &["sync"]).status.success());
+    }
+}
+
+/// Omits absent documentation links while retaining checks for actual docs.
+#[test]
+fn facade_documentation_is_optional() {
+    let docs = "documentation:\n  architecture: \"Core modules.\"\n  development: \"Building and testing.\"\n  deployment: \"Installation steps.\"\n\n";
+    for (replacement, expected) in [
+        ("", None),
+        ("documentation: {}\n\n", None),
+        (
+            "documentation:\n  development: \"Build instructions.\"\n\n",
+            Some("- **[Development](docs/development.md)**: Build instructions."),
+        ),
+    ] {
+        let tmp = setup_git_repo();
+        write_file(
+            tmp.path(),
+            "README.yml",
+            &sample_readme_yml().replace(docs, replacement),
+        );
+        let sync = run_stencil(tmp.path(), &["sync"]);
+        assert!(
+            sync.status.success(),
+            "{}",
+            String::from_utf8_lossy(&sync.stderr)
+        );
+        let readme = std::fs::read_to_string(tmp.path().join("README.md")).unwrap();
+        assert_eq!(readme.contains("## Documentation"), expected.is_some());
+        assert!(!readme.contains("docs/architecture.md"));
+        assert!(!readme.contains("docs/deployment.md"));
+        if let Some(link) = expected {
+            assert!(readme.contains(link));
+        }
+        git(tmp.path(), &["add", "-A"]);
+        assert!(run_stencil(tmp.path(), &["check"]).status.success());
+        write_file(tmp.path(), "docs/extra.md", "# Extra\n");
+        let check = run_stencil(tmp.path(), &["check"]);
+        assert!(!check.status.success());
+        assert!(String::from_utf8_lossy(&check.stderr).contains("docs/extra.md"));
+    }
+}
+
+/// Synchronizes facade files and verifies the resulting configuration.
 #[test]
 fn facade_sync_and_check_roundtrip() {
     let tmp = setup_git_repo();
@@ -113,6 +307,7 @@ fn facade_sync_and_check_roundtrip() {
     assert!(String::from_utf8_lossy(&drift.stderr).contains("README.md"));
 }
 
+/// Rejects unknown facade fields and invalid license years.
 #[test]
 fn facade_rejects_unknown_fields_and_license_year() {
     let tmp = setup_git_repo();
@@ -129,6 +324,7 @@ fn facade_rejects_unknown_fields_and_license_year() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("extra_field"));
 }
 
+/// Patches Rust configuration while preserving existing Cargo comments.
 #[test]
 fn rust_sync_auto_patches_cargo_toml_preserving_comments() {
     let tmp = setup_git_repo();
@@ -171,6 +367,9 @@ strip = false
     assert!(patched.contains("codegen-units = 1"));
     assert!(patched.contains("strip = true"));
     assert!(patched.contains("unwrap_used = \"deny\""));
+    assert!(patched.contains("missing_docs_in_private_items = \"deny\""));
+    assert!(patched.contains("[lints.rust]"));
+    assert!(patched.contains("missing_docs = \"deny\""));
     assert!(!tmp.path().join("Cargo.lock").exists());
 
     git(tmp.path(), &["add", "-A"]);
@@ -186,8 +385,28 @@ strip = false
     let second = run_stencil(tmp.path(), &["sync"]);
     assert!(second.status.success());
     assert!(String::from_utf8_lossy(&second.stdout).contains("already in sync"));
+
+    // Removing the public documentation lint must be reported as policy drift.
+    write_file(
+        tmp.path(),
+        "Cargo.toml",
+        &patched.replace("missing_docs = \"deny\"\n", ""),
+    );
+    let missing_docs = run_stencil(
+        tmp.path(),
+        &[
+            "check",
+            "--skip",
+            "facade,docs-references",
+            "--format",
+            "github",
+        ],
+    );
+    assert!(!missing_docs.status.success());
+    assert!(String::from_utf8_lossy(&missing_docs.stdout).contains("lints.rust.missing_docs"));
 }
 
+/// Synchronizes and checks a Rust workspace.
 #[test]
 fn rust_workspace_sync_and_check() {
     let tmp = setup_git_repo();
@@ -218,6 +437,10 @@ fn rust_workspace_sync_and_check() {
         String::from_utf8_lossy(&sync.stderr)
     );
 
+    let root = std::fs::read_to_string(tmp.path().join("Cargo.toml")).unwrap();
+    assert!(root.contains("[workspace.lints.rust]"));
+    assert!(root.contains("missing_docs = \"deny\""));
+
     git(tmp.path(), &["add", "-A"]);
     let check = run_stencil(tmp.path(), &["check"]);
     assert!(
@@ -229,8 +452,28 @@ fn rust_workspace_sync_and_check() {
 
     let member_a = std::fs::read_to_string(tmp.path().join("crates/a/Cargo.toml")).unwrap();
     assert!(member_a.contains("workspace = true"));
+
+    // Workspace members inherit the lint, so its absence at the root is an error.
+    write_file(
+        tmp.path(),
+        "Cargo.toml",
+        &root.replace("missing_docs = \"deny\"\n", ""),
+    );
+    let missing_docs = run_stencil(
+        tmp.path(),
+        &[
+            "check",
+            "--skip",
+            "facade,docs-references",
+            "--format",
+            "github",
+        ],
+    );
+    assert!(!missing_docs.status.success());
+    assert!(String::from_utf8_lossy(&missing_docs.stdout).contains("lints.rust.missing_docs"));
 }
 
+/// Reports invalid lint priorities and untracked Rust policy files.
 #[test]
 fn rust_policy_catches_bad_priorities_and_untracked_files() {
     let tmp = setup_git_repo();
@@ -285,6 +528,7 @@ strip = false
     assert!(stdout.contains("lints.clippy.expect_used.priority"));
 }
 
+/// Synchronizes and checks Bun project policy.
 #[test]
 fn bun_sync_and_check_policy() {
     let tmp = setup_git_repo();
@@ -308,6 +552,7 @@ fn bun_sync_and_check_policy() {
     );
 }
 
+/// Checks quarantine age boundaries and preservation during sync.
 #[test]
 fn quarantine_age_boundaries_and_sync_preservation() {
     let tmp = setup_git_repo();
@@ -399,6 +644,7 @@ fn quarantine_age_boundaries_and_sync_preservation() {
     }
 }
 
+/// Checks documentation references and em dash policy.
 #[test]
 fn docs_references_and_emdash_checks() {
     let tmp = setup_git_repo();
@@ -419,6 +665,7 @@ fn docs_references_and_emdash_checks() {
     assert!(stderr.contains("em dash found"));
 }
 
+/// Initializes Rust crate and workspace projects that pass stencil checks.
 #[test]
 fn init_rust_single_crate_and_workspace_pass_stencil_check() {
     for (workspace, dir_name) in [(false, "my-cli"), (true, "my-ws")] {
@@ -449,6 +696,7 @@ fn init_rust_single_crate_and_workspace_pass_stencil_check() {
     }
 }
 
+/// Protects generated files and rejects invalid project names during initialization.
 #[test]
 fn init_protects_generated_files_and_rejects_invalid_names() {
     for file in ["README.md", "LICENSE-MIT", "LICENSE-APACHE"] {
@@ -473,6 +721,7 @@ fn init_protects_generated_files_and_rejects_invalid_names() {
     }
 }
 
+/// Ensures an initialized lockfile can be used offline.
 #[test]
 fn init_lockfile_is_usable_offline() {
     for workspace in [false, true] {
@@ -501,6 +750,7 @@ fn init_lockfile_is_usable_offline() {
     }
 }
 
+/// Rejects a symlink in a generated directory during initialization.
 #[cfg(unix)]
 #[test]
 fn init_rejects_symlinked_generated_directory() {
@@ -516,6 +766,7 @@ fn init_rejects_symlinked_generated_directory() {
     assert!(!outside.path().join("main.rs").exists());
 }
 
+/// Rejects unsafe license filenames in facade configuration.
 #[test]
 fn facade_rejects_unsafe_license_filenames() {
     for filename in ["../escape", "nested/LICENSE", "README.md", "README.yml"] {
@@ -532,6 +783,7 @@ fn facade_rejects_unsafe_license_filenames() {
     }
 }
 
+/// Rejects symlinked facade output files.
 #[cfg(unix)]
 #[test]
 fn facade_rejects_symlinked_output() {
@@ -553,6 +805,7 @@ fn facade_rejects_symlinked_output() {
     );
 }
 
+/// Supports multiple copyright holders and a custom Apache badge.
 #[test]
 fn facade_multiple_holders_and_custom_apache_badge() {
     let tmp = setup_git_repo();
@@ -576,6 +829,7 @@ fn facade_multiple_holders_and_custom_apache_badge() {
     assert!(readme.contains("](COPYING-APACHE)"));
 }
 
+/// Preserves inline TOML and forbid-level lint priorities during synchronization.
 #[test]
 fn sync_preserves_inline_toml_and_forbid_priority() {
     let tmp = setup_git_repo();
@@ -620,6 +874,7 @@ release = { debug = true }
     assert!(bun.contains("exact = true") && bun.contains("minimumReleaseAge"));
 }
 
+/// Preserves workspace member lints during synchronization.
 #[test]
 fn workspace_sync_preserves_member_lints() {
     let tmp = setup_git_repo();
@@ -646,6 +901,7 @@ fn workspace_sync_preserves_member_lints() {
     assert!(member.contains("unsafe_code") && member.contains("forbid"));
 }
 
+/// Requires real documentation links when facade checks are skipped.
 #[test]
 fn skip_facade_and_docs_require_real_links() {
     let tmp = setup_git_repo();
@@ -665,6 +921,7 @@ fn skip_facade_and_docs_require_real_links() {
     );
 }
 
+/// Emits GitHub annotations with workspace-relative nested paths.
 #[test]
 fn github_annotations_use_workspace_relative_nested_paths() {
     let tmp = setup_git_repo();
@@ -686,6 +943,7 @@ fn github_annotations_use_workspace_relative_nested_paths() {
     assert!(String::from_utf8_lossy(&out.stdout).contains("file=nested/notes.txt"));
 }
 
+/// Reports unreadable files without blocking on a FIFO during em dash checks.
 #[cfg(unix)]
 #[test]
 fn emdash_reports_unreadable_files_and_does_not_block_on_fifo() {

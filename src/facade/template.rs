@@ -1,8 +1,11 @@
+//! Rendering of README content and license files from facade configuration.
+
 use std::fmt::Write as _;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::facade::config::{Config, DocEntry, LicenseHolder};
 
+/// Apache 2.0 license text with a copyright placeholder.
 const APACHE2_TEMPLATE: &str = r#"                                 Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
@@ -206,6 +209,7 @@ const APACHE2_TEMPLATE: &str = r#"                                 Apache Licens
    limitations under the License.
 "#;
 
+/// MIT license text with a copyright placeholder.
 const MIT_TEMPLATE: &str = r#"MIT License
 
 {{COPYRIGHT}}
@@ -229,6 +233,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 "#;
 
+/// Returns the current UTC year, falling back to the Unix epoch on clock errors.
 #[must_use]
 pub fn current_utc_year() -> i32 {
     let secs = SystemTime::now()
@@ -237,6 +242,7 @@ pub fn current_utc_year() -> i32 {
     utc_year_from_unix_secs(secs)
 }
 
+/// Converts seconds since the Unix epoch to a UTC calendar year.
 #[must_use]
 pub fn utc_year_from_unix_secs(secs: u64) -> i32 {
     let days_u64 = secs.checked_div(86_400).unwrap_or(0);
@@ -276,6 +282,7 @@ pub fn utc_year_from_unix_secs(secs: u64) -> i32 {
     i32::try_from(y).unwrap_or(1970)
 }
 
+/// Renders the complete README for a facade configuration.
 #[must_use]
 pub fn build_readme(cfg: &Config) -> String {
     let mut out = String::new();
@@ -295,10 +302,13 @@ pub fn build_readme(cfg: &Config) -> String {
         let _ = writeln!(out, "- {item}");
     }
     out.push('\n');
+    for section in &cfg.sections {
+        let _ = writeln!(out, "## {}\n", section.title.trim());
+        out.push_str(section.content.trim());
+        out.push_str("\n\n");
+    }
 
-    out.push_str("## Documentation\n\n");
     write_documentation(&mut out, cfg);
-    out.push('\n');
 
     out.push_str("## License\n\n");
     write_license_section(&mut out, cfg);
@@ -307,6 +317,7 @@ pub fn build_readme(cfg: &Config) -> String {
     out
 }
 
+/// Builds Markdown links for the configured badges.
 fn build_badges(cfg: &Config) -> Vec<String> {
     let mut badges = Vec::new();
     if cfg.badges.ci.enabled {
@@ -369,8 +380,9 @@ fn build_badges(cfg: &Config) -> Vec<String> {
     badges
 }
 
+/// Appends the configured documentation links to a README.
 fn write_documentation(out: &mut String, cfg: &Config) {
-    let doc_items: [(&DocEntry, &str, &str); 3] = [
+    let doc_items: [(&Option<DocEntry>, &str, &str); 3] = [
         (
             &cfg.documentation.architecture,
             "Architecture",
@@ -387,7 +399,14 @@ fn write_documentation(out: &mut String, cfg: &Config) {
             "docs/deployment.md",
         ),
     ];
+    if doc_items.iter().all(|(entry, _, _)| entry.is_none()) {
+        return;
+    }
+    out.push_str("## Documentation\n\n");
     for (entry, default_title, default_path) in doc_items {
+        let Some(entry) = entry else {
+            continue;
+        };
         let title = if entry.title.is_empty() {
             default_title
         } else {
@@ -404,8 +423,10 @@ fn write_documentation(out: &mut String, cfg: &Config) {
             let _ = writeln!(out, "- **[{title}]({path})**: {}", entry.description);
         }
     }
+    out.push('\n');
 }
 
+/// Appends the configured license description to a README.
 fn write_license_section(out: &mut String, cfg: &Config) {
     if !cfg.license.text.is_empty() {
         out.push_str(cfg.license.text.trim());
@@ -449,12 +470,14 @@ fn write_license_section(out: &mut String, cfg: &Config) {
     out.push_str(&lic_text);
 }
 
+/// Renders the MIT license with the configured copyright holders.
 #[must_use]
 pub fn build_license_mit(cfg: &Config, year: i32) -> String {
     let copyright = format_holder(cfg.license.holder.as_ref(), year);
     MIT_TEMPLATE.replacen("{{COPYRIGHT}}", &copyright, 1)
 }
 
+/// Renders the Apache 2.0 license with the configured copyright holders.
 #[must_use]
 pub fn build_license_apache(cfg: &Config, year: i32) -> String {
     let copyright = match cfg.license.holder.as_ref() {
@@ -468,6 +491,7 @@ pub fn build_license_apache(cfg: &Config, year: i32) -> String {
     APACHE2_TEMPLATE.replacen("{{COPYRIGHT}}", &copyright, 1)
 }
 
+/// Formats copyright statements for the configured holders and year.
 fn format_holder(holder: Option<&LicenseHolder>, year: i32) -> String {
     let format_item = |name: &str| {
         if name.starts_with("Copyright") {

@@ -1,21 +1,31 @@
+//! Configuration types and YAML parsing for generated project facades.
+
 use std::fmt;
 
 use serde::Deserialize;
 use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
 
+/// A custom linked badge displayed in the README.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CustomBadge {
+    /// Alternative text for the badge image.
     #[serde(default)]
     pub label: String,
+    /// URL of the badge image.
     pub image: String,
+    /// Destination reached when the badge is clicked.
     pub url: String,
 }
 
+/// Settings for the GitHub Actions badge.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CiBadgeConfig {
+    /// Whether to display the CI badge.
     pub enabled: bool,
+    /// Workflow filename used for the badge.
     pub workflow: String,
+    /// Branch whose workflow status is displayed.
     pub branch: String,
 }
 
@@ -34,6 +44,7 @@ impl<'de> Deserialize<'de> for CiBadgeConfig {
     where
         D: Deserializer<'de>,
     {
+        /// Deserializes either a boolean or a workflow settings map.
         struct CiVisitor;
 
         impl<'de> Visitor<'de> for CiVisitor {
@@ -88,23 +99,28 @@ impl<'de> Deserialize<'de> for CiBadgeConfig {
     }
 }
 
+/// Badge selections and custom badges for the README.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct BadgesConfig {
-    #[serde(default)]
+    /// CI badge settings.
     pub ci: CiBadgeConfig,
-    #[serde(default)]
+    /// Whether to show the latest release badge.
     pub release: bool,
-    #[serde(default)]
+    /// Whether to show a license badge.
     pub license: bool,
-    #[serde(default)]
+    /// Additional linked badges.
     pub custom: Vec<CustomBadge>,
 }
 
+/// A README documentation link and its optional description.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DocEntry {
+    /// Link title, or an empty string to use the default.
     pub title: String,
+    /// Link path, or an empty string to use the default.
     pub path: String,
+    /// Optional description displayed beside the link.
     pub description: String,
 }
 
@@ -113,6 +129,7 @@ impl<'de> Deserialize<'de> for DocEntry {
     where
         D: Deserializer<'de>,
     {
+        /// Deserializes a documentation entry from a string or map.
         struct DocEntryVisitor;
 
         impl<'de> Visitor<'de> for DocEntryVisitor {
@@ -156,17 +173,24 @@ impl<'de> Deserialize<'de> for DocEntry {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// Documentation links included in the README.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct DocumentationConfig {
-    pub architecture: DocEntry,
-    pub development: DocEntry,
-    pub deployment: DocEntry,
+    /// Architecture documentation link.
+    pub architecture: Option<DocEntry>,
+    /// Development documentation link.
+    pub development: Option<DocEntry>,
+    /// Deployment documentation link.
+    pub deployment: Option<DocEntry>,
 }
 
+/// One or more copyright holders.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LicenseHolder {
+    /// A single copyright holder.
     Single(String),
+    /// Multiple copyright holders.
     Multiple(Vec<String>),
 }
 
@@ -175,6 +199,7 @@ impl<'de> Deserialize<'de> for LicenseHolder {
     where
         D: Deserializer<'de>,
     {
+        /// Deserializes a holder from a string or a sequence of strings.
         struct HolderVisitor;
 
         impl<'de> Visitor<'de> for HolderVisitor {
@@ -204,8 +229,11 @@ impl<'de> Deserialize<'de> for LicenseHolder {
     }
 }
 
+/// License selection as represented in the YAML input.
 enum RawLicenseType {
+    /// The project is explicitly unlicensed.
     Unlicensed,
+    /// The selected normalized license identifiers.
     List(Vec<String>),
 }
 
@@ -214,6 +242,7 @@ impl<'de> Deserialize<'de> for RawLicenseType {
     where
         D: Deserializer<'de>,
     {
+        /// Deserializes and validates the license type selection.
         struct TypeVisitor;
 
         impl<'de> Visitor<'de> for TypeVisitor {
@@ -263,13 +292,20 @@ impl<'de> Deserialize<'de> for RawLicenseType {
     }
 }
 
+/// License selection and optional README and copyright overrides.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LicenseConfig {
+    /// Whether the project is explicitly unlicensed.
     pub unlicensed: bool,
+    /// Selected license identifiers.
     pub types: Vec<String>,
+    /// Optional copyright holder or holders.
     pub holder: Option<LicenseHolder>,
+    /// Optional replacement text for the README license section.
     pub text: String,
+    /// Optional note appended to the README license section.
     pub note: String,
+    /// Optional output filename for a single license.
     pub filename: String,
 }
 
@@ -278,6 +314,7 @@ impl<'de> Deserialize<'de> for LicenseConfig {
     where
         D: Deserializer<'de>,
     {
+        /// Deserializes a license configuration map.
         struct LicenseVisitor;
 
         impl<'de> Visitor<'de> for LicenseVisitor {
@@ -341,22 +378,47 @@ impl<'de> Deserialize<'de> for LicenseConfig {
     }
 }
 
+/// A custom README section with a heading and Markdown content.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CustomSection {
+    /// Section heading without Markdown heading markers.
+    pub title: String,
+    /// Markdown content displayed below the heading.
+    pub content: String,
+}
+
+/// Complete configuration for generating a project facade.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    /// Optional schema URI from the YAML document.
     #[serde(rename = "$schema", default)]
     pub schema: String,
+    /// Project name displayed in the README.
     pub name: String,
+    /// GitHub repository identifier used in badge links.
     pub repo: String,
+    /// Short project description displayed beneath the title.
     pub tagline: String,
+    /// Badge selections.
     pub badges: BadgesConfig,
+    /// Quick-start content.
     pub quick_start: String,
+    /// Project highlights.
     pub highlights: Vec<String>,
+    /// Additional README sections, in display order.
+    #[serde(default)]
+    pub sections: Vec<CustomSection>,
+    /// Documentation links.
+    #[serde(default)]
     pub documentation: DocumentationConfig,
+    /// License settings.
     pub license: LicenseConfig,
 }
 
 impl Config {
+    /// Validates required content and the optional license filename.
     pub fn validate(&self) -> Result<(), String> {
         if self.name.trim().is_empty() {
             return Err("missing required field: 'name'".to_string());
@@ -373,6 +435,16 @@ impl Config {
         if self.highlights.is_empty() {
             return Err("field 'highlights' must be a non-empty list of strings".to_string());
         }
+        for section in &self.sections {
+            if section.title.trim().is_empty() || section.title.contains(['\n', '\r']) {
+                return Err(
+                    "field 'sections.title' must be a non-empty single-line heading".to_string(),
+                );
+            }
+            if section.content.trim().is_empty() {
+                return Err("field 'sections.content' must not be empty".to_string());
+            }
+        }
         let filename = &self.license.filename;
         if !filename.is_empty()
             && (filename == "."
@@ -387,6 +459,7 @@ impl Config {
         Ok(())
     }
 
+    /// Parses and validates a YAML facade configuration.
     pub fn parse(data: &str) -> Result<Self, String> {
         let cfg: Self =
             serde_saphyr::from_str(data).map_err(|err| format!("YAML validation error: {err}"))?;
