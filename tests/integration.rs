@@ -123,6 +123,85 @@ fn yaml_extension_policy() {
     assert!(skipped_explicit.status.success());
 }
 
+/// Checks and synchronizes legacy Compose filenames without overwriting files.
+#[test]
+fn compose_filename_policy() {
+    let tmp = setup_git_repo();
+    write_file(tmp.path(), "a/docker-compose.yml", "services: {}\n");
+    write_file(tmp.path(), "b/docker-compose.yaml", "services: {}\n");
+    write_file(tmp.path(), "c/compose.yml", "services: {}\n");
+    write_file(tmp.path(), "untracked/docker-compose.yml", "untracked\n");
+    git(tmp.path(), &["add", "a", "b", "c"]);
+    let check = run_stencil(tmp.path(), &["check", "--skip", "facade,yaml-extension"]);
+    assert!(!check.status.success());
+    let errors = String::from_utf8_lossy(&check.stderr);
+    assert!(errors.contains("a/docker-compose.yml"));
+    assert!(errors.contains("b/docker-compose.yaml"));
+    assert!(!errors.contains("untracked/docker-compose.yml"));
+    let skipped = run_stencil(
+        tmp.path(),
+        &["check", "--skip", "facade,yaml-extension,compose-filename"],
+    );
+    assert!(skipped.status.success());
+    let explicit = run_stencil(
+        tmp.path(),
+        &[
+            "check",
+            "a/docker-compose.yml",
+            "--skip",
+            "facade,yaml-extension",
+        ],
+    );
+    assert!(!explicit.status.success());
+    assert!(String::from_utf8_lossy(&explicit.stderr).contains("compose.yml"));
+    let skipped_explicit = run_stencil(
+        tmp.path(),
+        &[
+            "check",
+            "a/docker-compose.yml",
+            "--skip",
+            "facade,compose-filename",
+        ],
+    );
+    assert!(skipped_explicit.status.success());
+    let sync = run_stencil(tmp.path(), &["sync"]);
+    assert!(
+        sync.status.success(),
+        "{}",
+        String::from_utf8_lossy(&sync.stderr)
+    );
+    for dir in ["a", "b"] {
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join(dir).join("compose.yml")).unwrap(),
+            "services: {}\n"
+        );
+    }
+    assert!(!tmp.path().join("a/docker-compose.yml").exists());
+    assert!(!tmp.path().join("b/docker-compose.yaml").exists());
+    assert!(tmp.path().join("untracked/docker-compose.yml").exists());
+
+    let conflict = setup_git_repo();
+    write_file(conflict.path(), "docker-compose.yml", "first");
+    write_file(conflict.path(), "docker-compose.yaml", "second");
+    git(conflict.path(), &["add", "-A"]);
+    assert!(!run_stencil(conflict.path(), &["sync"]).status.success());
+    assert_eq!(
+        std::fs::read_to_string(conflict.path().join("docker-compose.yml")).unwrap(),
+        "first"
+    );
+    assert_eq!(
+        std::fs::read_to_string(conflict.path().join("docker-compose.yaml")).unwrap(),
+        "second"
+    );
+    assert!(!conflict.path().join("compose.yml").exists());
+    write_file(conflict.path(), "compose.yml", "existing");
+    assert!(!run_stencil(conflict.path(), &["sync"]).status.success());
+    assert_eq!(
+        std::fs::read_to_string(conflict.path().join("compose.yml")).unwrap(),
+        "existing"
+    );
+}
+
 /// Renames tracked YAML files and refuses to overwrite existing destinations.
 #[test]
 fn sync_yaml_extensions() {

@@ -47,7 +47,7 @@ pub struct CheckArgs {
     #[arg(default_value = ".")]
     pub path: PathBuf,
 
-    /// Checks to skip (repeatable or comma/space-separated): facade, config-policy, docs-references, emdash, yaml-extension.
+    /// Checks to skip: facade, config-policy, docs-references, emdash, yaml-extension, compose-filename.
     #[arg(long = "skip", value_name = "CHECK")]
     pub skip: Vec<String>,
 

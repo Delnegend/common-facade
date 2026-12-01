@@ -1,7 +1,7 @@
-//! Checks YAML filenames for the required extension.
+//! Checks and synchronizes YAML and Compose filenames.
 
 use std::ffi::OsStr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::report::Reporter;
 
@@ -16,16 +16,41 @@ pub fn check_yaml_extension(path: &Path, reporter: &mut Reporter) {
     }
 }
 
-/// Renames discovered `.yaml` files without overwriting existing destinations.
+/// Reports legacy Compose filenames that should use `compose.yml`.
+pub fn check_compose_filename(path: &Path, reporter: &mut Reporter) {
+    if matches!(
+        path.file_name().and_then(OsStr::to_str),
+        Some("docker-compose.yml" | "docker-compose.yaml")
+    ) {
+        reporter.error(
+            "compose-filename",
+            Some(path),
+            "use compose.yml instead of docker-compose.yml or docker-compose.yaml",
+        );
+    }
+}
+
+/// Returns the canonical filename for a managed YAML or Compose file.
+pub fn canonical_path(path: &Path) -> Option<PathBuf> {
+    match path.file_name().and_then(OsStr::to_str) {
+        Some("docker-compose.yml" | "docker-compose.yaml") => {
+            Some(path.with_file_name("compose.yml"))
+        }
+        _ if path.extension() == Some(OsStr::new("yaml")) => Some(path.with_extension("yml")),
+        _ => None,
+    }
+}
+
+/// Renames discovered YAML and Compose files without overwriting destinations.
 pub fn sync_yaml_extensions<'a>(
     root: &Path,
     paths: impl IntoIterator<Item = &'a Path>,
 ) -> Result<Vec<String>, String> {
     let mut renames = Vec::new();
     for path in paths {
-        if path.extension() != Some(OsStr::new("yaml")) {
+        let Some(dest) = canonical_path(path) else {
             continue;
-        }
+        };
         let metadata = std::fs::symlink_metadata(path)
             .map_err(|err| format!("cannot inspect '{}': {err}", path.display()))?;
         if !metadata.is_file() {
@@ -34,11 +59,16 @@ pub fn sync_yaml_extensions<'a>(
                 path.display()
             ));
         }
-        let dest = path.with_extension("yml");
         match std::fs::symlink_metadata(&dest) {
             Ok(_) => return Err(format!("refusing to overwrite '{}'", dest.display())),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
             Err(err) => return Err(format!("cannot inspect '{}': {err}", dest.display())),
+        }
+        if renames.iter().any(|(_, existing)| existing == &dest) {
+            return Err(format!(
+                "multiple files would be renamed to '{}'",
+                dest.display()
+            ));
         }
         renames.push((path.to_path_buf(), dest));
     }

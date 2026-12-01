@@ -88,11 +88,7 @@ fn run_sync(args: &SyncArgs) -> Result<bool, String> {
             &root,
             std::iter::once(facade_file.as_path()),
         )?);
-        let facade_file = if facade_file.extension().is_some_and(|ext| ext == "yaml") {
-            facade_file.with_extension("yml")
-        } else {
-            facade_file
-        };
+        let facade_file = policy::yaml::canonical_path(&facade_file).unwrap_or(facade_file);
         let written = facade::sync_facade_file(&facade_file)?;
         actions.extend(written);
     } else {
@@ -144,6 +140,9 @@ fn run_check(args: &CheckArgs) -> Result<bool, String> {
         if !skips.contains("yaml-extension") {
             policy::yaml::check_yaml_extension(&facade_file, &mut reporter);
         }
+        if !skips.contains("compose-filename") {
+            policy::yaml::check_compose_filename(&facade_file, &mut reporter);
+        }
         if !skips.contains("facade") {
             facade::check_facade_file(&facade_file, &mut reporter);
         }
@@ -152,6 +151,11 @@ fn run_check(args: &CheckArgs) -> Result<bool, String> {
         if !skips.contains("yaml-extension") {
             for path in &tracked.files {
                 policy::yaml::check_yaml_extension(path, &mut reporter);
+            }
+        }
+        if !skips.contains("compose-filename") {
+            for path in &tracked.files {
+                policy::yaml::check_compose_filename(path, &mut reporter);
             }
         }
 
