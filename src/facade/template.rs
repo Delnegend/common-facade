@@ -3,7 +3,9 @@
 use std::fmt::Write as _;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::facade::config::{Config, DocEntry, LicenseHolder};
+use crate::facade::config::{
+    Config, DocEntry, LicenseHolder, UpstreamConfig, UpstreamRelationship,
+};
 
 /// Apache 2.0 license text with a copyright placeholder.
 const APACHE2_TEMPLATE: &str = r#"                                 Apache License
@@ -309,6 +311,9 @@ pub fn build_readme(cfg: &Config) -> String {
     }
 
     write_documentation(&mut out, cfg);
+    if let Some(upstream) = &cfg.upstream {
+        write_upstream(&mut out, upstream);
+    }
 
     out.push_str("## License\n\n");
     write_license_section(&mut out, cfg);
@@ -424,6 +429,24 @@ fn write_documentation(out: &mut String, cfg: &Config) {
         }
     }
     out.push('\n');
+}
+
+/// Appends attribution to the upstream repository.
+fn write_upstream(out: &mut String, upstream: &UpstreamConfig) {
+    out.push_str("## Upstream\n\nThis project is ");
+    out.push_str(match upstream.relationship {
+        UpstreamRelationship::BasedOn => "based on ",
+        UpstreamRelationship::Port => "a port of ",
+        UpstreamRelationship::Fork => "a fork of ",
+    });
+    out.push('[');
+    for ch in upstream.name.trim().chars() {
+        if matches!(ch, '[' | ']' | '\\') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    let _ = write!(out, "](<{}>).\n\n", upstream.url);
 }
 
 /// Appends the configured license description to a README.

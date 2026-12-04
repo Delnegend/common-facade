@@ -32,7 +32,21 @@ Facade settings live in `README.yml` at the project root (validated against `REA
 | `quick_start` | String | Sub-60s install and run steps |
 | `highlights` | List | User-facing outcome bullet points |
 | `documentation` | Object | Required links: `architecture`, `development`, `deployment` |
+| `upstream` | Object | Optional credit for the original repository |
 | `license` | Object | `type: false` or list containing `MIT`, `APACHE-2.0` |
+
+For a port or fork, set `upstream` in `README.yml` and run `stencil sync`:
+
+```yaml
+upstream:
+  name: Original Project
+  url: https://github.com/owner/original-project
+  relationship: port
+```
+
+Stencil adds an **Upstream** section before **License**. Set `relationship` to
+`port` or `fork`, or leave it out for “This project is based on …”. Omit
+`upstream` entirely if there is no original repository to credit.
 
 ## GitHub Actions Integration
 

@@ -310,6 +310,78 @@ fn facade_custom_sections() {
     }
 }
 
+/// Renders upstream attribution, detects stale wording, and removes it when unset.
+#[test]
+fn facade_upstream_attribution() {
+    let tmp = setup_git_repo();
+    let repo = "upstream:\n  name: Original [Project]\n  url: https://codeberg.org/example/original(project)\n";
+    for (relationship, wording) in [
+        ("  relationship: port\n", "a port of"),
+        ("  relationship: fork\n", "a fork of"),
+        ("", "based on"),
+    ] {
+        let config = format!("{}{repo}{relationship}", sample_readme_yml());
+        write_file(tmp.path(), "README.yml", &config);
+        let drift = run_stencil(tmp.path(), &["check"]);
+        assert!(!drift.status.success());
+        assert!(String::from_utf8_lossy(&drift.stderr).contains("README.md"));
+        let sync = run_stencil(tmp.path(), &["sync"]);
+        assert!(
+            sync.status.success(),
+            "{}",
+            String::from_utf8_lossy(&sync.stderr)
+        );
+        let readme = std::fs::read_to_string(tmp.path().join("README.md")).unwrap();
+        assert!(readme.contains(&format!(
+            "## Upstream\n\nThis project is {wording} [Original \\[Project\\]](<https://codeberg.org/example/original(project)>).\n\n## License"
+        )));
+        assert!(run_stencil(tmp.path(), &["check"]).status.success());
+    }
+
+    write_file(tmp.path(), "README.yml", sample_readme_yml());
+    assert!(run_stencil(tmp.path(), &["sync"]).status.success());
+    let readme = std::fs::read_to_string(tmp.path().join("README.md")).unwrap();
+    assert!(!readme.contains("## Upstream"));
+    assert!(run_stencil(tmp.path(), &["check"]).status.success());
+}
+
+/// Rejects missing or malformed upstream settings rather than emitting a broken link.
+#[test]
+fn facade_rejects_invalid_upstream() {
+    let tmp = setup_git_repo();
+    for (fields, error_field) in [
+        ("  url: https://example.org/original\n", "name"),
+        ("  name: Original\n", "url"),
+        (
+            "  name: ' '\n  url: https://example.org/original\n",
+            "upstream.name",
+        ),
+        (
+            "  name: Original\n  url: git@example.org:original\n",
+            "upstream.url",
+        ),
+        (
+            "  name: Original\n  url: https:///original\n",
+            "upstream.url",
+        ),
+        (
+            "  name: Original\n  url: 'https://example.org/bad url'\n",
+            "upstream.url",
+        ),
+        (
+            "  name: Original\n  url: https://example.org/original\n  relationship: copy\n",
+            "relationship",
+        ),
+    ] {
+        let config = format!("{}upstream:\n{fields}", sample_readme_yml());
+        write_file(tmp.path(), "README.yml", &config);
+        let sync = run_stencil(tmp.path(), &["sync"]);
+        assert!(!sync.status.success(), "accepted {fields}");
+        let stderr = String::from_utf8_lossy(&sync.stderr);
+        assert!(stderr.contains(error_field), "{stderr}");
+    }
+}
+
 /// Omits absent documentation links while retaining checks for actual docs.
 #[test]
 fn facade_documentation_is_optional() {

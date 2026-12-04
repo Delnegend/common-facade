@@ -129,6 +129,29 @@
         }
       }
     },
+    "upstream": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional upstream repository attribution, rendered before License.",
+      "required": ["name", "url"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$",
+          "description": "Single-line display name of the upstream project."
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^https?://[^/?#\\s<>\\\\][^\\s<>\\\\]*$",
+          "description": "HTTP(S) URL of the upstream repository."
+        },
+        "relationship": {
+          "enum": ["based_on", "port", "fork"],
+          "default": "based_on",
+          "description": "How this project relates to the upstream repository."
+        }
+      }
+    },
     "documentation": {
       "type": "object",
       "additionalProperties": false,

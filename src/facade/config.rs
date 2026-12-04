@@ -388,6 +388,32 @@ pub struct CustomSection {
     pub content: String,
 }
 
+/// How the project relates to its upstream repository.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpstreamRelationship {
+    /// The project is based on the upstream repository.
+    #[default]
+    BasedOn,
+    /// The project ports the upstream repository.
+    Port,
+    /// The project forks the upstream repository.
+    Fork,
+}
+
+/// Attribution for the repository this project is based on.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpstreamConfig {
+    /// Display name of the upstream project.
+    pub name: String,
+    /// HTTP(S) URL of the upstream repository.
+    pub url: String,
+    /// Relationship described in the README.
+    #[serde(default)]
+    pub relationship: UpstreamRelationship,
+}
+
 /// Complete configuration for generating a project facade.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -413,12 +439,15 @@ pub struct Config {
     /// Documentation links.
     #[serde(default)]
     pub documentation: DocumentationConfig,
+    /// Optional upstream attribution.
+    #[serde(default)]
+    pub upstream: Option<UpstreamConfig>,
     /// License settings.
     pub license: LicenseConfig,
 }
 
 impl Config {
-    /// Validates required content and the optional license filename.
+    /// Validates required content and optional upstream and license settings.
     pub fn validate(&self) -> Result<(), String> {
         if self.name.trim().is_empty() {
             return Err("missing required field: 'name'".to_string());
@@ -443,6 +472,24 @@ impl Config {
             }
             if section.content.trim().is_empty() {
                 return Err("field 'sections.content' must not be empty".to_string());
+            }
+        }
+        if let Some(upstream) = &self.upstream {
+            if upstream.name.trim().is_empty() || upstream.name.contains(['\n', '\r']) {
+                return Err(
+                    "field 'upstream.name' must be a non-empty single-line name".to_string()
+                );
+            }
+            let url = upstream
+                .url
+                .strip_prefix("https://")
+                .or_else(|| upstream.url.strip_prefix("http://"));
+            if !url.is_some_and(|rest| {
+                !rest.is_empty()
+                    && !rest.starts_with(['/', '?', '#'])
+                    && !rest.contains(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '\\'))
+            }) {
+                return Err("field 'upstream.url' must be an HTTP(S) repository URL".to_string());
             }
         }
         let filename = &self.license.filename;
