@@ -243,6 +243,10 @@
               "description": "Set to false for unlicensed or private projects"
             },
             {
+              "const": "custom",
+              "description": "Link to an existing project-maintained license file"
+            },
+            {
               "type": "array",
               "minItems": 1,
               "uniqueItems": true,
@@ -279,11 +283,44 @@
           "type": "string",
           "description": "Extra notice appended to license text in README.md"
         },
+        "file": {
+          "type": "string",
+          "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)(?![\\s\\S]*\\.$)[^/\\\\:<>\"|?*\\u0000-\\u001f\\u007f-\\u009f]+$",
+          "not": {
+            "anyOf": [
+              { "pattern": "\\.[Yy][Aa][Mm][Ll]$" },
+              { "pattern": "^[Rr][Ee][Aa][Dd][Mm][Ee]\\.(?:[Mm][Dd]|[Yy][Mm][Ll])$" },
+              { "pattern": "^[Cc][Aa][Rr][Gg][Oo]\\.[Tt][Oo][Mm][Ll]$" },
+              { "pattern": "^[Cc][Ll][Ii][Pp][Pp][Yy]\\.[Tt][Oo][Mm][Ll]$" },
+              { "pattern": "^[Bb][Uu][Nn][Ff][Ii][Gg]\\.[Tt][Oo][Mm][Ll]$" },
+              { "pattern": "^[Dd][Oo][Cc][Kk][Ee][Rr]-[Cc][Oo][Mm][Pp][Oo][Ss][Ee]\\.[Yy][Mm][Ll]$" }
+            ]
+          },
+          "description": "Existing non-empty license file beside README.yml, not managed by Stencil"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^(?!\\s*$)[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]+$",
+          "default": "Custom license",
+          "description": "Single-line display name for the custom license link and badge"
+        },
         "filename": {
           "type": "string",
           "pattern": "^(?!\\.{1,2}$)(?![Rr][Ee][Aa][Dd][Mm][Ee]\\.(?:[Mm][Dd]|[Yy][Mm][Ll]|[Yy][Aa][Mm][Ll])$)[^/\\\\:]*$",
           "description": "Plain filename for a single license, excluding README.md, README.yml and README.yaml (e.g. LICENSE or LICENSE-MIT)"
         }
+      },
+      "if": {
+        "properties": {
+          "type": { "const": "custom" }
+        }
+      },
+      "then": {
+        "required": ["file"],
+        "properties": { "filename": false, "holder": false }
+      },
+      "else": {
+        "properties": { "file": false, "name": false }
       }
     }
   }

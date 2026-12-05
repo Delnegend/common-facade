@@ -33,7 +33,7 @@ Facade settings live in `README.yml` at the project root (validated against `REA
 | `highlights` | List | User-facing outcome bullet points |
 | `documentation` | Object | Required links: `architecture`, `development`, `deployment` |
 | `upstream` | Object | Optional credit for the original repository |
-| `license` | Object | `type: false` or list containing `MIT`, `APACHE-2.0` |
+| `license` | Object | `type: false`, a list containing `MIT` and/or `APACHE-2.0`, or `type: custom` |
 
 For a port or fork, set `upstream` in `README.yml` and run `stencil sync`:
 
@@ -47,6 +47,24 @@ upstream:
 Stencil adds an **Upstream** section before **License**. Set `relationship` to
 `port` or `fork`, or leave it out for “This project is based on …”. Omit
 `upstream` entirely if there is no original repository to credit.
+
+### Custom licenses
+
+Commit a non-empty UTF-8 license file beside `README.yml`, then configure it:
+
+```yaml
+license:
+  type: custom
+  file: LICENSE
+  name: Example Project License
+```
+
+`stencil sync` links to the file without modifying it. Both `stencil check`
+and `stencil sync` reject a missing, blank, or symlinked file. Omit `name`
+to display “Custom license”. Use `text` only to replace the README license
+paragraph, not to supply the legal terms.
+Choose a plain filename that Stencil does not already manage, such as
+`LICENSE`, `LICENSE.md`, or `COPYING`.
 
 ## GitHub Actions Integration
 

@@ -233,6 +233,8 @@ impl<'de> Deserialize<'de> for LicenseHolder {
 enum RawLicenseType {
     /// The project is explicitly unlicensed.
     Unlicensed,
+    /// The project supplies its own license file.
+    Custom,
     /// The selected normalized license identifiers.
     List(Vec<String>),
 }
@@ -249,7 +251,8 @@ impl<'de> Deserialize<'de> for RawLicenseType {
             type Value = RawLicenseType;
 
             fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("false or a list containing 'MIT' and/or 'APACHE-2.0'")
+                formatter
+                    .write_str("false, 'custom', or a list containing 'MIT' and/or 'APACHE-2.0'")
             }
 
             fn visit_bool<E>(self, v: bool) -> Result<Self::Value, E>
@@ -257,11 +260,20 @@ impl<'de> Deserialize<'de> for RawLicenseType {
                 E: de::Error,
             {
                 if v {
-                    Err(de::Error::custom(
-                        "field 'license.type' must be false or a list containing 'MIT' and/or 'APACHE-2.0'",
-                    ))
+                    Err(de::Error::invalid_value(de::Unexpected::Bool(v), &self))
                 } else {
                     Ok(RawLicenseType::Unlicensed)
+                }
+            }
+
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                if v == "custom" {
+                    Ok(RawLicenseType::Custom)
+                } else {
+                    Err(de::Error::invalid_value(de::Unexpected::Str(v), &self))
                 }
             }
 
@@ -274,7 +286,7 @@ impl<'de> Deserialize<'de> for RawLicenseType {
                     let norm = raw.trim().to_uppercase();
                     if norm != "MIT" && norm != "APACHE-2.0" {
                         return Err(de::Error::custom(format!(
-                            "unsupported license '{raw}'; currently only 'MIT' and 'APACHE-2.0' are supported"
+                            "unsupported license '{raw}'; use 'MIT' or 'APACHE-2.0' in the list, or set 'license.type' to 'custom' for a license file"
                         )));
                     }
                     types.push(norm);
@@ -292,13 +304,31 @@ impl<'de> Deserialize<'de> for RawLicenseType {
     }
 }
 
+/// A user-maintained license next to the facade configuration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CustomLicense {
+    /// The existing license file's basename.
+    pub file: String,
+    /// Optional README and badge label.
+    pub name: Option<String>,
+}
+
+/// The available ways to specify a project's license.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LicenseSelection {
+    /// No license is provided.
+    Unlicensed,
+    /// Built-in licenses to generate.
+    BuiltIn(Vec<String>),
+    /// Existing license to link without generating it.
+    Custom(CustomLicense),
+}
+
 /// License selection and optional README and copyright overrides.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LicenseConfig {
-    /// Whether the project is explicitly unlicensed.
-    pub unlicensed: bool,
-    /// Selected license identifiers.
-    pub types: Vec<String>,
+    /// How the project's license is provided.
+    pub selection: LicenseSelection,
     /// Optional copyright holder or holders.
     pub holder: Option<LicenseHolder>,
     /// Optional replacement text for the README license section.
@@ -332,7 +362,9 @@ impl<'de> Deserialize<'de> for LicenseConfig {
                 let mut holder: Option<LicenseHolder> = None;
                 let mut text = String::new();
                 let mut note = String::new();
-                let mut filename = String::new();
+                let mut filename = None;
+                let mut file = None;
+                let mut name = None;
 
                 while let Some(key) = map.next_key::<String>()? {
                     match key.as_str() {
@@ -345,7 +377,9 @@ impl<'de> Deserialize<'de> for LicenseConfig {
                         "holder" => holder = Some(map.next_value()?),
                         "text" => text = map.next_value()?,
                         "note" => note = map.next_value()?,
-                        "filename" => filename = map.next_value()?,
+                        "filename" => filename = Some(map.next_value::<String>()?),
+                        "file" => file = Some(map.next_value::<String>()?),
+                        "name" => name = Some(map.next_value::<String>()?),
                         other => {
                             return Err(de::Error::custom(format!(
                                 "unknown field in license: '{other}'"
@@ -358,18 +392,40 @@ impl<'de> Deserialize<'de> for LicenseConfig {
                     return Err(de::Error::custom("missing required field 'license.type'"));
                 };
 
-                let (unlicensed, types) = match parsed_type {
-                    RawLicenseType::Unlicensed => (true, Vec::new()),
-                    RawLicenseType::List(list) => (false, list),
+                let selection = match parsed_type {
+                    RawLicenseType::Custom => {
+                        if filename.is_some() || holder.is_some() {
+                            return Err(de::Error::custom(
+                                "fields 'license.filename' and 'license.holder' do not apply to a custom license",
+                            ));
+                        }
+                        let file = file.ok_or_else(|| {
+                            de::Error::custom(
+                                "missing required field 'license.file' for a custom license",
+                            )
+                        })?;
+                        LicenseSelection::Custom(CustomLicense { file, name })
+                    }
+                    other @ (RawLicenseType::List(_) | RawLicenseType::Unlicensed) => {
+                        if file.is_some() || name.is_some() {
+                            return Err(de::Error::custom(
+                                "fields 'license.file' and 'license.name' require 'license.type: custom'",
+                            ));
+                        }
+                        if let RawLicenseType::List(list) = other {
+                            LicenseSelection::BuiltIn(list)
+                        } else {
+                            LicenseSelection::Unlicensed
+                        }
+                    }
                 };
 
                 Ok(LicenseConfig {
-                    unlicensed,
-                    types,
+                    selection,
                     holder,
                     text,
                     note,
-                    filename,
+                    filename: filename.unwrap_or_default(),
                 })
             }
         }
@@ -503,6 +559,9 @@ impl Config {
         {
             return Err("field 'license.filename' must be a plain filename that does not collide with a README file".to_string());
         }
+        if let LicenseSelection::Custom(custom) = &self.license.selection {
+            validate_custom_license(custom)?;
+        }
         Ok(())
     }
 
@@ -513,4 +572,44 @@ impl Config {
         cfg.validate()?;
         Ok(cfg)
     }
+}
+
+/// Rejects paths, managed filenames, and labels that cannot render on one line.
+fn validate_custom_license(custom: &CustomLicense) -> Result<(), String> {
+    let file = custom.file.as_str();
+    if file.trim().is_empty()
+        || file.trim() != file
+        || file.ends_with('.')
+        || file.contains(['/', '\\', ':', '<', '>', '"', '|', '?', '*'])
+        || file.chars().any(char::is_control)
+    {
+        return Err(
+            "field 'license.file' must be a plain filename beside the configuration".to_string(),
+        );
+    }
+    if file
+        .rsplit_once('.')
+        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("yaml"))
+        || [
+            "README.md",
+            "README.yml",
+            "Cargo.toml",
+            "clippy.toml",
+            "bunfig.toml",
+            "docker-compose.yml",
+        ]
+        .iter()
+        .any(|managed| file.eq_ignore_ascii_case(managed))
+    {
+        return Err("field 'license.file' must not name another Stencil-managed file".to_string());
+    }
+    if custom.name.as_deref().is_some_and(|name| {
+        name.trim().is_empty()
+            || name
+                .chars()
+                .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+    }) {
+        return Err("field 'license.name' must be a non-empty single-line name".to_string());
+    }
+    Ok(())
 }

@@ -41,7 +41,9 @@ pub fn init_rust(args: &InitRustArgs) -> Result<bool, String> {
         println!("Created {rel}");
     }
 
-    let facade_written = facade::sync_facade_file(&root.join("README.yml"))?;
+    let facade_file = root.join("README.yml");
+    let cfg = facade::load_sync_config(&facade_file)?;
+    let facade_written = facade::sync_facade_file(&facade_file, &cfg)?;
     for rel in facade_written {
         println!("Generated {rel}");
     }

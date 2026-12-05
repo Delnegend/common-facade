@@ -84,22 +84,30 @@ fn run_sync(args: &SyncArgs) -> Result<bool, String> {
     let mut actions = Vec::new();
 
     if let Some(facade_file) = explicit_facade {
+        let cfg = facade::load_sync_config(&facade_file)?;
         actions.extend(policy::yaml::sync_yaml_extensions(
             &root,
             std::iter::once(facade_file.as_path()),
         )?);
         let facade_file = policy::yaml::canonical_path(&facade_file).unwrap_or(facade_file);
-        let written = facade::sync_facade_file(&facade_file)?;
+        let written = facade::sync_facade_file(&facade_file, &cfg)?;
         actions.extend(written);
     } else {
+        let facade = facade::find_facade_file(&root)
+            .map(|path| facade::load_sync_config(&path).map(|cfg| (path, cfg)))
+            .transpose()?;
         let tracked = git::discover_tracked(&root)?;
         actions.extend(policy::yaml::sync_yaml_extensions(
             &root,
             tracked.files.iter().map(PathBuf::as_path),
         )?);
-        if let Some(facade_file) = facade::find_facade_file(&root) {
-            let written = facade::sync_facade_file(&facade_file)?;
-            actions.extend(written);
+        if let Some((facade_file, cfg)) = facade {
+            let facade_file = if facade_file.is_file() {
+                facade_file
+            } else {
+                policy::yaml::canonical_path(&facade_file).unwrap_or(facade_file)
+            };
+            actions.extend(facade::sync_facade_file(&facade_file, &cfg)?);
         }
         actions.extend(policy::rust::sync_rust(&root, &tracked)?);
         actions.extend(policy::bun::sync_bun(&root, &tracked)?);

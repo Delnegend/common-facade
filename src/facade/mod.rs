@@ -10,7 +10,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::facade::config::Config;
+use crate::facade::config::{Config, LicenseSelection};
 use crate::report::Reporter;
 
 /// Finds a facade configuration in a directory, preferring `README.yml`.
@@ -33,9 +33,9 @@ pub fn files_to_generate(cfg: &Config, year: i32) -> BTreeMap<String, String> {
     let mut files = BTreeMap::new();
     files.insert("README.md".to_string(), template::build_readme(cfg));
 
-    if !cfg.license.unlicensed {
-        let has_mit = cfg.license.types.iter().any(|t| t == "MIT");
-        let has_apache = cfg.license.types.iter().any(|t| t == "APACHE-2.0");
+    if let LicenseSelection::BuiltIn(types) = &cfg.license.selection {
+        let has_mit = types.iter().any(|t| t == "MIT");
+        let has_apache = types.iter().any(|t| t == "APACHE-2.0");
         if has_mit && has_apache {
             files.insert(
                 "LICENSE-MIT".to_string(),
@@ -65,8 +65,43 @@ pub fn files_to_generate(cfg: &Config, year: i32) -> BTreeMap<String, String> {
     files
 }
 
-/// Synchronizes generated files beside the configuration and returns changed filenames.
-pub fn sync_facade_file(facade_file: &Path) -> Result<Vec<String>, String> {
+/// Checks the custom license input without including it among generated outputs.
+fn validate_custom_license(cfg: &Config, facade_file: &Path, out_dir: &Path) -> Result<(), String> {
+    let LicenseSelection::Custom(custom) = &cfg.license.selection else {
+        return Ok(());
+    };
+    let path = out_dir.join(&custom.file);
+    if facade_file
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case(&custom.file))
+    {
+        return Err(format!(
+            "custom license '{}' is the configuration file",
+            path.display()
+        ));
+    }
+    let metadata = std::fs::symlink_metadata(&path)
+        .map_err(|err| format!("cannot access custom license '{}': {err}", path.display()))?;
+    if !metadata.is_file() {
+        return Err(format!(
+            "custom license '{}' must be a regular file",
+            path.display()
+        ));
+    }
+    let contents = std::fs::read_to_string(&path)
+        .map_err(|err| format!("cannot read custom license '{}': {err}", path.display()))?;
+    if contents.trim().is_empty() {
+        return Err(format!(
+            "custom license '{}' must not be empty",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+/// Reads the facade and checks its user-maintained inputs before synchronization.
+pub fn load_sync_config(facade_file: &Path) -> Result<Config, String> {
     let data = std::fs::read_to_string(facade_file)
         .map_err(|err| format!("cannot read '{}': {err}", facade_file.display()))?;
     let cfg = Config::parse(&data)
@@ -74,8 +109,17 @@ pub fn sync_facade_file(facade_file: &Path) -> Result<Vec<String>, String> {
     let out_dir = facade_file
         .parent()
         .ok_or_else(|| format!("'{}' has no parent directory", facade_file.display()))?;
+    validate_custom_license(&cfg, facade_file, out_dir)?;
+    Ok(cfg)
+}
+
+/// Synchronizes generated files beside the configuration and returns changed filenames.
+pub fn sync_facade_file(facade_file: &Path, cfg: &Config) -> Result<Vec<String>, String> {
+    let out_dir = facade_file
+        .parent()
+        .ok_or_else(|| format!("'{}' has no parent directory", facade_file.display()))?;
     let year = template::current_utc_year();
-    let expected = files_to_generate(&cfg, year);
+    let expected = files_to_generate(cfg, year);
 
     for name in expected.keys() {
         let dest = out_dir.join(name);
@@ -183,6 +227,10 @@ pub fn check_facade_file(facade_file: &Path, reporter: &mut Reporter) {
         reporter.error("facade", Some(facade_file), "path has no parent directory");
         return;
     };
+    if let Err(err) = validate_custom_license(&cfg, facade_file, out_dir) {
+        reporter.error("facade", Some(facade_file), &err);
+        return;
+    }
     let year = template::current_utc_year();
     let expected = files_to_generate(&cfg, year);
 

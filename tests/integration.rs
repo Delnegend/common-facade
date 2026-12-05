@@ -917,6 +917,198 @@ fn init_rejects_symlinked_generated_directory() {
     assert!(!outside.path().join("main.rs").exists());
 }
 
+/// Builds a facade that uses the supplied custom license configuration.
+fn custom_license_config(fields: &str) -> String {
+    sample_readme_yml().replace(
+        "  type:\n    - MIT\n    - APACHE-2.0\n  holder: \"Delnegend\"\n",
+        fields,
+    )
+}
+
+/// Links the custom file without rewriting it or generating built-in licenses.
+#[test]
+fn facade_custom_license_roundtrip() {
+    let tmp = setup_git_repo();
+    let root = tmp.path();
+    let license = "Copyright 2017\r\nCustom terms.\r\n";
+    write_file(root, "COPYING (local).txt", license);
+    let config = custom_license_config(
+        "  type: custom\n  file: COPYING (local).txt\n  name: 'Studio [Test]'\n  note: See the terms.\n",
+    );
+    write_file(root, "README.yml", &config);
+    let sync = run_stencil(root, &["sync"]);
+    assert!(
+        sync.status.success(),
+        "{}",
+        String::from_utf8_lossy(&sync.stderr)
+    );
+    assert_eq!(
+        std::fs::read(root.join("COPYING (local).txt")).unwrap(),
+        license.as_bytes()
+    );
+    assert!(!root.join("LICENSE-MIT").exists());
+    assert!(!root.join("LICENSE-APACHE").exists());
+    let readme = std::fs::read_to_string(root.join("README.md")).unwrap();
+    assert!(readme.contains(r"[Studio \[Test\]](COPYING%20%28local%29.txt) See the terms."));
+    assert!(readme.contains(r"[![Studio \[Test\]](https://badgers.space/badge/license/Studio%20%5BTest%5D/007ec6?corner_radius=0)](COPYING%20%28local%29.txt)"));
+
+    write_file(root, "COPYING (local).txt", "Updated terms.\n");
+    let check = run_stencil(root, &["check", "README.yml"]);
+    assert!(
+        check.status.success(),
+        "{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+
+    write_file(root, "LICENSE", license);
+    write_file(
+        root,
+        "README.yml",
+        &custom_license_config("  type: custom\n  file: LICENSE\n  text: See our terms.\n"),
+    );
+    assert!(run_stencil(root, &["sync"]).status.success());
+    let readme = std::fs::read_to_string(root.join("README.md")).unwrap();
+    assert!(readme.contains("## License\n\nSee our terms.\n"));
+    assert!(readme.contains("[![Custom license](https://badgers.space/badge/license/Custom%20license/007ec6?corner_radius=0)](LICENSE)"));
+}
+
+/// Reports unusable inputs without changing the README.
+#[test]
+fn facade_custom_license_rejects_missing_or_blank_file() {
+    let tmp = setup_git_repo();
+    let root = tmp.path();
+    write_file(
+        root,
+        "README.yml",
+        &custom_license_config("  type: custom\n  file: LICENSE\n"),
+    );
+    write_file(root, "README.md", "original README\n");
+    for (contents, error) in [
+        (None, "cannot access custom license"),
+        (Some(" \r\n"), "must not be empty"),
+    ] {
+        if let Some(contents) = contents {
+            write_file(root, "LICENSE", contents);
+        }
+        for command in ["check", "sync"] {
+            let out = run_stencil(root, &[command, "README.yml"]);
+            assert!(!out.status.success());
+            assert!(String::from_utf8_lossy(&out.stderr).contains(error));
+        }
+        assert_eq!(
+            std::fs::read_to_string(root.join("README.md")).unwrap(),
+            "original README\n"
+        );
+    }
+}
+
+/// Keeps custom license metadata separate from built-in generation and other sync rules.
+#[test]
+fn facade_custom_license_rejects_incompatible_config() {
+    let tmp = setup_git_repo();
+    let root = tmp.path();
+    for (fields, error) in [
+        ("  type: custom\n", "missing required field 'license.file'"),
+        ("  type: custom\n  file: ../LICENSE\n", "plain filename"),
+        (
+            "  type: custom\n  file: readme.MD\n",
+            "Stencil-managed file",
+        ),
+        (
+            "  type: custom\n  file: LICENSE.yaml\n",
+            "Stencil-managed file",
+        ),
+        (
+            "  type: custom\n  file: Cargo.toml\n",
+            "Stencil-managed file",
+        ),
+        (
+            "  type: custom\n  file: LICENSE\n  name: ' '\n",
+            "single-line name",
+        ),
+        (
+            "  type: custom\n  file: LICENSE\n  filename: LICENSE-MIT\n",
+            "do not apply",
+        ),
+        (
+            "  type: custom\n  file: LICENSE\n  holder: Studio\n",
+            "do not apply",
+        ),
+        (
+            "  type: [MIT, custom]\n  file: LICENSE\n",
+            "unsupported license",
+        ),
+        (
+            "  type: [MIT]\n  file: LICENSE\n",
+            "require 'license.type: custom'",
+        ),
+        (
+            "  type: false\n  name: Studio\n",
+            "require 'license.type: custom'",
+        ),
+    ] {
+        write_file(root, "README.yml", &custom_license_config(fields));
+        let out = run_stencil(root, &["sync"]);
+        assert!(!out.status.success(), "accepted {fields}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(error), "{fields}: {stderr}");
+    }
+    assert!(!root.join("README.md").exists());
+}
+
+/// Refuses a custom license name that the repository YAML policy would rename.
+#[test]
+fn facade_custom_license_is_not_renamed_by_sync() {
+    let tmp = setup_git_repo();
+    let root = tmp.path();
+    write_file(
+        root,
+        "README.yml",
+        &custom_license_config("  type: custom\n  file: LICENSE.yaml\n"),
+    );
+    write_file(root, "LICENSE.yaml", "keep me\n");
+    git(root, &["add", "LICENSE.yaml"]);
+    let out = run_stencil(root, &["sync"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Stencil-managed file"));
+    assert_eq!(
+        std::fs::read_to_string(root.join("LICENSE.yaml")).unwrap(),
+        "keep me\n"
+    );
+    assert!(!root.join("LICENSE.yml").exists());
+    assert!(!root.join("README.md").exists());
+}
+
+/// Rejects a custom license that points to a symlink or the selected facade itself.
+#[cfg(unix)]
+#[test]
+fn facade_custom_license_rejects_symlink_and_facade_collision() {
+    let tmp = setup_git_repo();
+    let root = tmp.path();
+    write_file(root, "COPYING", "keep me\n");
+    std::os::unix::fs::symlink("COPYING", root.join("LICENSE")).unwrap();
+    for (file, error) in [
+        ("LICENSE", "must be a regular file"),
+        ("facade.yml", "is the configuration file"),
+    ] {
+        write_file(
+            root,
+            "facade.yml",
+            &custom_license_config(&format!("  type: custom\n  file: {file}\n")),
+        );
+        for command in ["check", "sync"] {
+            let out = run_stencil(root, &[command, "facade.yml"]);
+            assert!(!out.status.success());
+            assert!(String::from_utf8_lossy(&out.stderr).contains(error));
+        }
+    }
+    assert_eq!(
+        std::fs::read_to_string(root.join("COPYING")).unwrap(),
+        "keep me\n"
+    );
+    assert!(!root.join("README.md").exists());
+}
+
 /// Rejects unsafe license filenames in facade configuration.
 #[test]
 fn facade_rejects_unsafe_license_filenames() {

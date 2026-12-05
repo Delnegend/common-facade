@@ -4,7 +4,8 @@ use std::fmt::Write as _;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::facade::config::{
-    Config, DocEntry, LicenseHolder, UpstreamConfig, UpstreamRelationship,
+    Config, CustomLicense, DocEntry, LicenseHolder, LicenseSelection, UpstreamConfig,
+    UpstreamRelationship,
 };
 
 /// Apache 2.0 license text with a copyright placeholder.
@@ -344,9 +345,22 @@ fn build_badges(cfg: &Config) -> Vec<String> {
             cfg.repo, cfg.repo
         ));
     }
-    if cfg.badges.license && !cfg.license.unlicensed {
-        let has_mit = cfg.license.types.iter().any(|t| t == "MIT");
-        let has_apache = cfg.license.types.iter().any(|t| t == "APACHE-2.0");
+    if cfg.badges.license
+        && let LicenseSelection::Custom(custom) = &cfg.license.selection
+    {
+        let name = custom_license_name(custom);
+        let label = markdown_label(name);
+        let badge = url_component(name);
+        let file = url_component(&custom.file);
+        badges.push(format!(
+            "[![{label}](https://badgers.space/badge/license/{badge}/007ec6?corner_radius=0)]({file})"
+        ));
+    }
+    if cfg.badges.license
+        && let LicenseSelection::BuiltIn(types) = &cfg.license.selection
+    {
+        let has_mit = types.iter().any(|t| t == "MIT");
+        let has_apache = types.iter().any(|t| t == "APACHE-2.0");
         if has_mit && has_apache {
             badges.push(
                 "[![License](https://badgers.space/badge/license/MIT%20%7C%20Apache-2.0/007ec6?corner_radius=0)](LICENSE-MIT)"
@@ -431,6 +445,36 @@ fn write_documentation(out: &mut String, cfg: &Config) {
     out.push('\n');
 }
 
+/// Returns the custom license's configured or default display name.
+fn custom_license_name(custom: &CustomLicense) -> &str {
+    custom.name.as_deref().map_or("Custom license", str::trim)
+}
+
+/// Escapes plain text for use as a Markdown link label.
+fn markdown_label(name: &str) -> String {
+    let mut label = String::with_capacity(name.len());
+    for ch in name.chars() {
+        if ch.is_ascii_punctuation() {
+            label.push('\\');
+        }
+        label.push(ch);
+    }
+    label
+}
+
+/// Encodes one filename or badge label as a URL path component.
+fn url_component(text: &str) -> String {
+    let mut encoded = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            encoded.push(char::from(byte));
+        } else {
+            let _ = write!(encoded, "%{byte:02X}");
+        }
+    }
+    encoded
+}
+
 /// Appends attribution to the upstream repository.
 fn write_upstream(out: &mut String, upstream: &UpstreamConfig) {
     out.push_str("## Upstream\n\nThis project is ");
@@ -455,18 +499,24 @@ fn write_license_section(out: &mut String, cfg: &Config) {
         out.push_str(cfg.license.text.trim());
         return;
     }
-    if cfg.license.unlicensed {
-        out.push_str("UNLICENSED: internal lab tool.");
-        if !cfg.license.note.is_empty() {
-            out.push(' ');
-            out.push_str(cfg.license.note.trim());
+    let types = match &cfg.license.selection {
+        LicenseSelection::Unlicensed => {
+            out.push_str("UNLICENSED: internal lab tool.");
+            write_license_note(out, cfg);
+            return;
         }
-        return;
-    }
-
-    let has_mit = cfg.license.types.iter().any(|t| t == "MIT");
-    let has_apache = cfg.license.types.iter().any(|t| t == "APACHE-2.0");
-    let mut lic_text = if has_mit && has_apache {
+        LicenseSelection::Custom(custom) => {
+            let label = markdown_label(custom_license_name(custom));
+            let file = url_component(&custom.file);
+            let _ = write!(out, "[{label}]({file})");
+            write_license_note(out, cfg);
+            return;
+        }
+        LicenseSelection::BuiltIn(types) => types,
+    };
+    let has_mit = types.iter().any(|t| t == "MIT");
+    let has_apache = types.iter().any(|t| t == "APACHE-2.0");
+    let lic_text = if has_mit && has_apache {
         "Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option."
             .to_string()
     } else if has_apache {
@@ -486,11 +536,16 @@ fn write_license_section(out: &mut String, cfg: &Config) {
     } else {
         String::new()
     };
-    if !cfg.license.note.is_empty() {
-        lic_text.push(' ');
-        lic_text.push_str(cfg.license.note.trim());
-    }
     out.push_str(&lic_text);
+    write_license_note(out, cfg);
+}
+
+/// Appends an optional notice after the default license description.
+fn write_license_note(out: &mut String, cfg: &Config) {
+    if !cfg.license.note.is_empty() {
+        out.push(' ');
+        out.push_str(cfg.license.note.trim());
+    }
 }
 
 /// Renders the MIT license with the configured copyright holders.
